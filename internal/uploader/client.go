@@ -56,6 +56,10 @@ type PublishRequest struct {
 	Slug       string
 	CategoryID string
 	// Update-mode: ProjectID set, fields above ignored except name.
+	// RotateSigningKey replaces the store-bound signing key for this
+	// account (only accepted while authenticated via the device
+	// credential; the store records the rotation).
+	RotateSigningKey bool
 }
 
 // PublishResult is the store's JSON response.
@@ -68,6 +72,8 @@ type PublishResult struct {
 	Username       string          `json:"username,omitempty"`
 	AttestationSHA string          `json:"attestation_sha256,omitempty"`
 	URL            string          `json:"url,omitempty"`
+	ScanID         string          `json:"scan_id,omitempty"`
+	ScanStatus     string          `json:"scan_status,omitempty"`
 	Raw            json.RawMessage `json:"-"`
 }
 
@@ -197,6 +203,9 @@ func buildMultipart(req PublishRequest) ([]byte, string, error) {
 	}
 	if req.CategoryID != "" {
 		fields["categoryId"] = req.CategoryID
+	}
+	if req.RotateSigningKey {
+		fields["rotateSigningKey"] = "1"
 	}
 	for k, v := range fields {
 		if err := w.WriteField(k, v); err != nil {

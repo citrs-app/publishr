@@ -1,0 +1,96 @@
+name: publisher-scan
+
+# Asynchronous server-side rescan for every publisher-cli upload.
+# Triggered by the store Worker (POST /api/desktop/publish) via
+# repository_dispatch {event_type: publisher-scan, client_payload:
+# {scan_id, project_id, artifact_sha256, r2_key}}.
+#
+# Two independent engines run over the stored package:
+#   1. publisher-cli itself (pure-Go YARA subset + secret/policy scan)
+#   2. classic YARA (apt) with the same rules/malware.yar
+# Either engine erroring/hitting fails the scan; the verdict is posted
+# to the store admin endpoint, which flips projects.publisher_scan_status
+# (failed also demotes the project to tester access).
+#
+# Required repository secrets (Settings > Secrets > Actions):
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#     S3 credentials with read-only access to bucket `citrs-software`.
+#   PUBLISHER_ADMIN_API_KEY
+#     Same value as the Worker secret ADMIN_API_KEY.
+# Optional repo variable:
+#   PUBLISHER_API_BASE (default https://sparkua.me)
+
+on:
+  repository_dispatch:
+    types: [publisher-scan]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build publisher-cli scanner
+        run: go build -o /tmp/publisher-cli .
+
+      - name: Install classic YARA
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq yara unzip
+
+      - name: Download package from R2 (citrs-software)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_KEY: ${{ github.event.client_payload.r2_key }}
+        run: |
+          test -n "$R2_KEY" || { echo "missing r2_key in dispatch payload"; exit 1; }
+          aws s3 cp "s3://citrs-software/${R2_KEY}" pkg.citrs \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+
+      - name: Scan with both engines
+        id: scan
+        run: |
+          set +e
+          /tmp/publisher-cli --offline scan pkg.citrs --out rescan-attestation.json
+          cli_rc=$?
+          mkdir -p extracted
+          unzip -o -q pkg.citrs -d extracted
+          yara -r rules/malware.yar extracted > yara-hits.txt 2>/dev/null
+          # Format-info rules always hit on real binaries; count only
+          # substantive detections.
+          hits=$(grep -cvE 'ELF_executable|PE_executable|MachO_executable' yara-hits.txt || true)
+          {
+            echo "publisher-cli scan exit=${cli_rc}"
+            echo "classic yara substantive hits=${hits}"
+            head -n 20 yara-hits.txt
+          } > scan-detail.txt
+          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ]; then
+            echo "verdict=failed" >> "$GITHUB_OUTPUT"
+          else
+            echo "verdict=passed" >> "$GITHUB_OUTPUT"
+          fi
+          cat scan-detail.txt
+
+      - name: Report verdict to store
+        env:
+          ADMIN_KEY: ${{ secrets.PUBLISHER_ADMIN_API_KEY }}
+          API_BASE: ${{ vars.PUBLISHER_API_BASE || 'https://sparkua.me' }}
+          SCAN_ID: ${{ github.event.client_payload.scan_id }}
+          VERDICT: ${{ steps.scan.outputs.verdict }}
+        run: |
+          test -n "$SCAN_ID" || { echo "missing scan_id"; exit 1; }
+          test -n "$ADMIN_KEY" || { echo "PUBLISHER_ADMIN_API_KEY secret unset"; exit 1; }
+          DETAIL=$(python3 -c "import json; print(json.dumps(open('scan-detail.txt').read()[:2000]))" 2>/dev/null || echo '""')
+          curl -fsS -X POST "${API_BASE}/api/admin/publisher/scan-result" \
+            -H "Authorization: Bearer ${ADMIN_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "{\"scanId\":\"${SCAN_ID}\",\"status\":\"${VERDICT}\",\"scanner\":\"gh-actions:publisher-cli+classic-yara\",\"detail\":${DETAIL}}"

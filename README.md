@@ -112,7 +112,17 @@ go vet ./...
 go test ./...      # extractor, YARA (EICAR), secrets, manifest, attestation, uploader, updater
 ```
 
-Releases are cut by tagging `vX.Y.Z` (or a prerelease); GoReleaser (`.github/workflows/release.yml`) builds macOS/Linux/Windows binaries, `checksums.txt`, and the SHA-256-pinned `malware.yar` / `store_policy.json` / `rules-manifest.json` assets the updater consumes. CI (`.github/workflows/ci.yml`) tests on all three OSes.
+Releases are cut by tagging `vX.Y.Z` (or a prerelease); GoReleaser (`.github/workflows/release.yml`) builds macOS/Linux/Windows binaries, `checksums.txt`, and the Ed25519-signed `rules-manifest.json` + `malware.yar` / `store_policy.json` assets the updater consumes. The only other workflow is `publisher-scan.yml` (server-side rescan, see Security model). There is deliberately no CI workflow: `go test ./...` runs locally and in the release path, and public-repo Actions minutes stay dedicated to releases and rescans.
+
+## Cost model
+
+The system runs entirely on expenses citrs already has — Cloudflare Workers + R2 (+ the existing Neon database and Clerk auth). No per-scan SaaS, no paid CI minutes (public repo), no external signing service:
+
+- Per publish: one Worker invocation (hash + signature verify) bounded by the 256 MiB package cap and 10 publishes/developer/day rate limit; R2 stores the package once plus a small attestation JSON.
+- Per rescan: one GitHub Actions run on free public-repo minutes, two local engines, result posted back to the admin endpoint.
+- Distribution: release binaries are free to host; Lab-staged binaries ship inside the desktop app the developer already has.
+
+Caps exist so a single abusive account cannot turn ingestion into an unbounded bill: size cap (413), daily publish budget (429), and replay rejection (409) all fail before storage.
 
 ## Repository layout
 
