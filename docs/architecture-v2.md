@@ -1,6 +1,6 @@
 # Architecture v2 — quarantine-first ingestion
 
-Status: proposal (2026-12-13). Supersedes parts of the v0.2.0 flow.
+Status: implemented in v0.3.0 (2026-12-13), pending Worker deploy of the citrs-side endpoints.
 Stack unchanged: Cloudflare Workers + R2 + Neon + Clerk identities,
 GitHub Actions (free, public repo) as the ephemeral Linux scanner.
 No new vendors, no always-on servers, no paid services.

@@ -116,7 +116,7 @@ Signing keys live in your OS keychain (macOS Keychain / Windows Credential Manag
 
 Keyless CI: inside GitHub Actions, `ensureToken` exchanges an Actions OIDC JWT at `POST /api/desktop/auth/oidc` for a short-lived publish token (no long-lived secret in CI). The GitHub subject must be linked once while deviceSign-authenticated: `publisher-cli link-github` (run in Actions). The store verifies the JWT against GitHub's JWKS, pins repository `citrs-app/publisher-cli`, and mints only for the linked account.
 
-Deferred by design: presigned direct-to-R2 uploads. The server validator still reads every package byte to verify inner hashes, so presigning alone would not lift the 256 MiB publish cap safely; it ships when streamed server-side validation does.
+Presigned quarantine uploads (v0.3.0+): `publish` uses init -> direct-to-R2 PUT (checksum-bound, streamed, no Worker buffering) -> commit. Nothing is live until the four-engine server rescan passes; `warn` verdicts wait for admin approval. The legacy multipart path remains as fallback for older servers.
 
 ## Lab integration
 
