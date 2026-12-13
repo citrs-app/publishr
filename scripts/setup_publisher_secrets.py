@@ -130,6 +130,26 @@ def main() -> int:
     ok &= gh_secret("R2_SECRET_ACCESS_KEY", r2_secret)
     print("secrets:", "ALL OK" if ok else "FAILURES ABOVE - fix and re-run (idempotent)")
 
+    # Optional but recommended: GitHub App installation-token dispatch
+    # (robust alternative to the PAT above; no expiry, scoped by the
+    # installation). Create the App in the citrs-app org (Developer
+    # settings -> GitHub Apps, Actions: Read+write, Metadata: read),
+    # install it on publishr only, download the private key (.pem).
+    app_id = input("GitHub App ID (Enter to skip): ").strip()
+    if app_id:
+        installation_id = input("GitHub App installation ID: ").strip()
+        pem_path = input("Path to App private key .pem file: ").strip()
+        try:
+            pem = pathlib.Path(pem_path).expanduser().read_text()
+        except OSError as exc:
+            print(f"  could not read PEM file: {exc}")
+            pem = ""
+        if installation_id and pem:
+            ok &= cf_put_worker_secret(token, account, "GH_APP_ID", app_id)
+            ok &= cf_put_worker_secret(token, account, "GH_APP_INSTALLATION_ID", installation_id)
+            ok &= cf_put_worker_secret(token, account, "GH_APP_PRIVATE_KEY_PEM", pem)
+            print("GitHub App dispatch secrets set (Worker prefers App over PAT).")
+
     wrangler = CITRS_DIR / "wrangler.toml"
     text = wrangler.read_text()
     if 'PUBLISHER_SCAN_MODE = "audit"' in text:
