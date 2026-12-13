@@ -1,4 +1,4 @@
-module github.com/babAdamino/publisher-cli
+module github.com/citrs-app/publisher-cli
 
 go 1.27.5
 

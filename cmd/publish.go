@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/babAdamino/publisher-cli/internal/uploader"
+	"github.com/citrs-app/publisher-cli/internal/uploader"
 	"github.com/spf13/cobra"
 )
 

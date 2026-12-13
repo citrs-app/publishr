@@ -27,7 +27,7 @@ builds:
       - goos: windows
         goarch: arm64
     ldflags:
-      - -s -w -X github.com/babAdamino/publisher-cli/cmd.Version={{.Tag}}
+      - -s -w -X github.com/citrs-app/publisher-cli/cmd.Version={{.Tag}}
 
 archives:
   - format: tar.gz
@@ -45,7 +45,7 @@ checksum:
 
 release:
   github:
-    owner: babAdamino
+    owner: citrs-app
     name: publisher-cli
   draft: false
   prerelease: auto

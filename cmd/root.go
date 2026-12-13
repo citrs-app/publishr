@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the CLI release version. Release builds inject it via
-// -ldflags "-X github.com/babAdamino/publisher-cli/cmd.Version=vX.Y.Z"
+// -ldflags "-X github.com/citrs-app/publisher-cli/cmd.Version=vX.Y.Z"
 // (see .goreleaser.yml). The store rejects attestations from CLI versions
 // older than its published minimum.
 var Version = "dev"

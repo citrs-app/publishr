@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/babAdamino/publisher-cli/internal/analyzer"
-	"github.com/babAdamino/publisher-cli/internal/attestation"
-	"github.com/babAdamino/publisher-cli/internal/updater"
+	"github.com/citrs-app/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publisher-cli/internal/attestation"
+	"github.com/citrs-app/publisher-cli/internal/updater"
 )
 
 // exitError signals "findings already printed; exit 1 without extra noise".

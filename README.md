@@ -10,14 +10,14 @@ Any of:
 
 ```sh
 # From source (Go 1.23+):
-go install github.com/babAdamino/publisher-cli@latest
+go install github.com/citrs-app/publisher-cli@latest
 
 # Or download a release binary for your OS from GitHub Releases
 # (publisher-cli_<version>_<os>_<arch>.tar.gz / .zip), verify it
 # against checksums.txt, and put `publisher-cli` on your PATH.
 
 # Or build from a checkout:
-git clone https://github.com/babAdamino/publisher-cli.git
+git clone https://github.com/citrs-app/publisher-cli.git
 cd publisher-cli && go build -o publisher-cli .
 ```
 

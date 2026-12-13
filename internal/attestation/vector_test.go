@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/babAdamino/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publisher-cli/internal/analyzer"
 )
 
 // TestCrossLanguageVector emits a fixed signed payload + signature for

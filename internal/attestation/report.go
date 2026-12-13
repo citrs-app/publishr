@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/babAdamino/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publisher-cli/internal/analyzer"
 )
 
 // SchemaVersion is the attestation JSON schema version.

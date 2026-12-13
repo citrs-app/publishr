@@ -28,13 +28,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/babAdamino/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publisher-cli/internal/analyzer"
 )
 
 // DefaultRulesBaseURL is the publisher-cli GitHub latest-release asset
 // prefix. GoReleaser uploads rules-manifest.json, malware.yar, and
 // store_policy.json with every release.
-const DefaultRulesBaseURL = "https://github.com/babAdamino/publisher-cli/releases/latest/download"
+const DefaultRulesBaseURL = "https://github.com/citrs-app/publisher-cli/releases/latest/download"
 
 // Manifest is the remote rules manifest.
 type Manifest struct {

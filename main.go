@@ -10,7 +10,7 @@ import (
 	"embed"
 	"os"
 
-	"github.com/babAdamino/publisher-cli/cmd"
+	"github.com/citrs-app/publisher-cli/cmd"
 )
 
 // bundledRules embeds the starter YARA rules and store policy so the
