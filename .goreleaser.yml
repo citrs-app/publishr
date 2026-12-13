@@ -1,0 +1,58 @@
+# GoReleaser v2 — cross-platform single-binary releases (macOS/Linux/Windows).
+# Free: runs on GitHub Actions for this public repo. CGO is disabled so
+# every artifact is a fully static binary with no runtime dependencies.
+version: 2
+
+project_name: publisher-cli
+
+before:
+  hooks:
+    # Generates dist/rules-manifest.json (SHA-256 pinned rules/policy)
+    # uploaded as a release asset for the CLI's rule updater.
+    - sh scripts/make-rules-manifest.sh
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      # No official arm64 Windows runner artifacts needed yet; amd64
+      # Windows binaries run fine under emulation on ARM64 Windows.
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w -X github.com/babAdamino/publisher-cli/cmd.Version={{.Tag}}
+
+archives:
+  - format: tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Tag }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        format: zip
+    files:
+      - README.md
+      - LICENSE*
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: babAdamino
+    name: publisher-cli
+  draft: false
+  prerelease: auto
+  extra_files:
+    - glob: "rules/malware.yar"
+      name_template: "malware.yar"
+    - glob: "rules/store_policy.json"
+      name_template: "store_policy.json"
+    - glob: "dist/rules-manifest.json"
+      name_template: "rules-manifest.json"

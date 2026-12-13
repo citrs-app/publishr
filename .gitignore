@@ -1,0 +1,5 @@
+dist/
+publisher-cli
+publisher-cli.exe
+scan-attestation.json
+*.test

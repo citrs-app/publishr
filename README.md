@@ -1,0 +1,137 @@
+# publisher-cli
+
+The citrs developer publishing CLI. It scans a compiled **desktop** artifact (macOS, Windows, Linux) locally, generates a cryptographically signed **scan attestation**, and uploads the artifact + attestation to the citrs store (`POST /api/desktop/publish` on `https://sparkua.me`).
+
+Only the compiled artifact is read. Your source tree is never inspected or transmitted.
+
+## Install
+
+Any of:
+
+```sh
+# From source (Go 1.23+):
+go install github.com/babAdamino/publisher-cli@latest
+
+# Or download a release binary for your OS from GitHub Releases
+# (publisher-cli_<version>_<os>_<arch>.tar.gz / .zip), verify it
+# against checksums.txt, and put `publisher-cli` on your PATH.
+
+# Or build from a checkout:
+git clone https://github.com/babAdamino/publisher-cli.git
+cd publisher-cli && go build -o publisher-cli .
+```
+
+Inside the citrs lab desktop app, the Lab tab installs the CLI for you (staged with the app build — see [Lab integration](#lab-integration)). Standalone terminal use works identically.
+
+The binary is a single static Go program (`CGO_ENABLED=0`): no Python/Java, no native libraries, no administrator rights. Runs on macOS, Windows, and Linux.
+
+## Quick start
+
+```sh
+publisher-cli login                      # browser sign-in (Clerk), one time
+publisher-cli scan ./my-app.citrs        # local pre-flight only
+publisher-cli publish ./my-app.citrs     # scan -> attest -> sign -> upload
+publisher-cli publish --dry-run ./my-app.citrs
+```
+
+`publish` creates a new store app by default (`--name`, `--slug`, `--category-id` as needed) and updates an existing one with `--project-id <id>`.
+
+## Login & CI
+
+`login` runs the same loopback PKCE handoff the citrs desktop app uses: it opens `https://sparkua.me/auth/citrs-lab`, you sign in with your citrs (Clerk) account, and the CLI stores a per-device credential in `~/.config/publisher-cli/config.json` (mode `0600`, alongside your attestation signing key). Per run it exchanges that credential for a 2-hour write-scoped token automatically.
+
+For CI/CD, capture the device credential once (`publisher-cli login` on your machine, then copy `device_sign` from the config) and set it in your CI secrets:
+
+```sh
+CITRS_DEVICE_SIGN=... publisher-cli publish --yes ./my-app.citrs
+```
+
+Use `--json` for machine-readable output and `--yes` to skip the confirmation prompt in automation. Never commit the config file or credential.
+
+## Scan
+
+```sh
+publisher-cli scan [--strict] [--json] [--offline] [--format <fmt>] [--out scan-attestation.json] <artifact>
+```
+
+Checks, in order: archive safety (zip-slip, decompression bombs, special files), format parsing, `citrs.json` manifest + payload size/SHA-256 verification, macOS `Info.plist`/entitlements policy, Debian maintainer-script dangers, code-signature presence (Mach-O `LC_CODE_SIGNATURE`, PE Authenticode table), YARA malware rules, and hardcoded-secret / cleartext-endpoint / high-entropy detection. Every finding prints a concrete fix. Exit code is non-zero on errors (and on warnings with `--strict`).
+
+`scan` always writes the signed `scan-attestation.json` (even on failure — it's your evidence trail). `publish` re-runs the whole pipeline and **aborts before upload** if any check fails.
+
+### Supported formats
+
+| Input | Handling |
+| --- | --- |
+| `.citrs` package | Full: manifest + per-platform payload hash/size/ext verification, inner payloads scanned |
+| `.zip`, `.tar.gz`, `.deb` | Extracted safely (path-traversal + bomb caps); contents scanned; `.deb` control scripts checked |
+| `.app` bundle (directory) | Walked directly: `Info.plist`, `.entitlements`, all files scanned. Package it (`.dmg`/`.pkg`/`.citrs`) before publishing |
+| `.exe`, bare ELF/Mach-O/PE | Raw byte scan (YARA/secrets) + signature presence checks |
+| `.AppImage`, `.sh` | Raw byte scan |
+| `.dmg`, `.pkg`, `.msi`, `.rpm` | **Opaque containers**: no free pure-Go readers exist, so these are scanned as raw bytes (hash, YARA, entropy/secrets over the byte stream) and flagged `container-opaque` (info). Inner payloads are *not* inspected — wrap the inner `.app`/`.exe`/`.deb` in a `.citrs` package for full coverage |
+
+Per-file scanning caps at 256 MiB (larger files are scanned to the cap and reported). Temp extraction directories are wiped on every exit path.
+
+### YARA rules
+
+The bundled pure-Go engine covers the subset used by `rules/malware.yar`: `meta`, string literals (`ascii`/`wide`/`nocase`), hex strings with `??`, regex strings, and conditions over string ids, `any/all/N of them`, `filesize`, and `uint16/32` reads. Module conditions (`pe.*`, `elf.*`, …), hex jumps, and `fullword`/`xor`/`base64` modifiers are rejected at compile time with a clear error rather than silently passing. One string definition per line. To adopt full YARA-X, implement the same `ScanBytes` interface against the YARA-X Rust crate behind a build tag — the bundled rules are written within the intersection of both engines.
+
+Rules auto-update from the latest GitHub release (`rules-manifest.json` + SHA-256 verification, cached under your user cache dir) unless `--offline` is passed, in which case the rules embedded in the binary are used. Override the source with `CITRS_RULES_URL`.
+
+## Publish
+
+```sh
+publisher-cli publish [--dry-run] [--strict] [--json] [--offline] [--yes]
+  [--project-id <id> | --name <n> --slug <s> --category-id <c>]
+  [--out scan-attestation.json] <artifact.citrs>
+```
+
+Pipeline: refresh rules/policy → scan → build attestation → sign (Ed25519, your per-device key from `login`) → upload artifact + attestation → store verifies → project created/updated.
+
+Global flags (all commands): `--strict`, `--json`, `--dry-run`, `--offline`, `--store-url <origin>` (default `$CITRS_STORE_API_URL` or `https://sparkua.me`; use `https://localhost:3000` against the local marketplace), `--token`, `--no-color`.
+
+## Security model (zero trust)
+
+The scanner runs on your machine, so the store assumes it can be bypassed. Concretely:
+
+- Every upload carries `scan-attestation.json`: artifact SHA-256 + size, rule-set and policy digests, CLI version, timestamps, findings, risk score, verdict — signed with your Ed25519 key (public key embedded in the attestation).
+- The store (`POST /api/desktop/publish`) **recomputes the artifact SHA-256**, verifies the signature over the canonical payload, enforces a minimum CLI version (HTTP 426), rejects stale attestations (>7 days) and `fail` verdicts, and archives the attestation in R2 (`attestations/<project>/<sha>.json`) for asynchronous audit. Findings with `warn` verdict are accepted and archived — the store can review them after the fact and pull a release.
+- Secrets found by the scanner are **redacted** in all output (detector type + 4-char prefix only) and never uploaded beyond the artifact itself, which you chose to publish.
+- The server is the authority. Treat a passing local scan as evidence, not a guarantee of acceptance: the store may still reject for policy reasons it reports in the upload response.
+
+Signing keys live in your `publisher-cli` config (`0600`). `publisher-cli logout` revokes the device credential server-side and deletes the local config.
+
+## Lab integration
+
+citrs lab ships `publisher-cli` staged next to its other helper binaries (`cloudflared`, Cua driver) via `scripts/lib/publisherCli.ts` in the citrsApp repo, and `packages/shared/src/publisherCli.ts` resolves it (env override `CITRS_LAB_PUBLISHER_CLI_PATH`, else the staged resource). The Lab tab's install action runs it for sign-in/scan/publish handoff.
+
+## Development
+
+```sh
+go build ./...     # static binary: CGO_ENABLED=0 go build
+go vet ./...
+go test ./...      # extractor, YARA (EICAR), secrets, manifest, attestation, uploader, updater
+```
+
+Releases are cut by tagging `vX.Y.Z` (or a prerelease); GoReleaser (`.github/workflows/release.yml`) builds macOS/Linux/Windows binaries, `checksums.txt`, and the SHA-256-pinned `malware.yar` / `store_policy.json` / `rules-manifest.json` assets the updater consumes. CI (`.github/workflows/ci.yml`) tests on all three OSes.
+
+## Repository layout
+
+```text
+cmd/            cobra commands: root (flags), login/logout/whoami, scan, publish
+internal/analyzer/    safe extraction, format/manifest/policy checks, YARA engine, secret scanner
+internal/attestation/ deterministic signed scan reports
+internal/uploader/    multipart upload to /api/desktop/publish
+internal/updater/     hash-verified rule/policy updates with bundled fallback
+rules/          malware.yar + store_policy.json (embedded in the binary)
+scripts/        release manifest generator
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `store rejected the token` | `publisher-cli login` again (tokens last 2h; device credential slides 10 days) |
+| HTTP 426 version too old | Update: download the latest release binary (store enforces `min_cli_version`) |
+| `Attestation signature is invalid` | Package changed after scanning — re-run `publish` (it re-scans) |
+| Rule update fell back to bundled | Check network / `CITRS_RULES_URL`; scans still run and the attestation records which ruleset ran |
+| `.dmg/.pkg/.msi` shows `container-opaque` | Expected (info). Wrap the inner payload in `.citrs` for full inspection |

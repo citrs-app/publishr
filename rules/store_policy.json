@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "min_cli_version": "0.1.0",
+  "banned_entitlements": [
+    "com.apple.security.cs.disable-library-validation",
+    "com.apple.security.cs.allow-unsigned-executable-memory",
+    "com.apple.security.cs.disable-executable-page-protection",
+    "com.apple.security.get-task-allow"
+  ],
+  "banned_strings": [],
+  "require_signature_macos": false,
+  "require_signature_windows": false,
+  "unsigned_severity": "warning",
+  "allowed_cleartext_hosts": []
+}

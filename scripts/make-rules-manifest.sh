@@ -1,0 +1,31 @@
+#!/bin/sh
+# Generates dist/rules-manifest.json pinning the bundled rules/policy
+# by SHA-256. Uploaded with each GitHub release; publisher-cli's
+# updater verifies fetched rules against these hashes before use.
+set -eu
+
+mkdir -p dist
+
+sha() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+VERSION="$(git describe --tags --abbrev=0 2>/dev/null || echo dev)"
+RULES_SHA="$(sha rules/malware.yar)"
+POLICY_SHA="$(sha rules/store_policy.json)"
+MIN_CLI="$(sed -n 's/.*"min_cli_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' rules/store_policy.json | head -n1)"
+
+cat > dist/rules-manifest.json <<EOF
+{
+  "version": "${VERSION}",
+  "rules_sha256": "${RULES_SHA}",
+  "policy_sha256": "${POLICY_SHA}",
+  "min_cli_version": "${MIN_CLI:-0.1.0}"
+}
+EOF
+
+echo "wrote dist/rules-manifest.json (version ${VERSION})"

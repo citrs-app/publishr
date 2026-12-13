@@ -1,0 +1,139 @@
+package cmd
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/babAdamino/publisher-cli/internal/uploader"
+	"github.com/spf13/cobra"
+)
+
+var publishYes bool
+var publishOut string
+var publishProjectID string
+var publishName string
+var publishSlug string
+var publishCategoryID string
+
+var publishCmd = &cobra.Command{
+	Use:   "publish <artifact>",
+	Short: "Scan, attest, sign, and upload an artifact to the citrs store",
+	Long: `Full pipeline: refresh rules/policy (unless --offline), run all local
+scans, generate and sign the attestation, verify the store token, then
+upload the artifact (.citrs package) plus attestation to
+POST /api/desktop/publish. Fails fast: any failed check aborts before
+upload with actionable remediation. With --dry-run (or the global
+--dry-run flag), stops after attestation and never uploads.
+
+The artifact must be a .citrs package (payloads for macOS/Windows/
+Linux inside). Pack raw installers first with the citrs packer, or
+publish a .citrs built by citrs lab's app pipeline.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		artifact := args[0]
+		ctx := cmd.Context()
+		out := cmd.OutOrStdout()
+
+		if !flags.DryRun {
+			if _, err := ensureToken(ctx); err != nil {
+				return err
+			}
+		}
+
+		report, findings, err := runScanPipeline(artifact, scanFormat, publishOut)
+		if err != nil {
+			return err
+		}
+		failed, errs, warns := gateFailed(findings)
+		if !flags.JSON {
+			printFindings(findings)
+		}
+		if failed {
+			if flags.JSON {
+				data, _ := json.Marshal(map[string]any{"uploaded": false, "reason": "scan-failed", "errors": errs, "warnings": warns, "verdict": report.Verdict, "risk_score": report.RiskScore, "findings": findings})
+				fmt.Fprintln(out, string(data))
+			} else {
+				fmt.Fprintln(cmd.ErrOrStderr(), renderErr("✗ Publish aborted before upload: %d error(s), %d warning(s). Fix the items above, then re-run.", errs, warns))
+			}
+			return &exitError{msg: "publish aborted: scan failed"}
+		}
+		if report.Artifact.SHA256 == "" {
+			return fmt.Errorf("directory bundles cannot be published directly; package the .app into a .dmg/.pkg or .citrs package first, then publish the package")
+		}
+
+		attestationJSON, err := report.JSON()
+		if err != nil {
+			return err
+		}
+
+		if flags.DryRun {
+			if flags.JSON {
+				data, _ := json.Marshal(map[string]any{"uploaded": false, "dry_run": true, "verdict": report.Verdict, "risk_score": report.RiskScore, "artifact_sha256": report.Artifact.SHA256, "attestation_out": publishOut})
+				fmt.Fprintln(out, string(data))
+			} else {
+				fmt.Fprintln(out, renderOK("✓ Dry run complete. Attestation written to %s (risk %d, verdict %s). Nothing uploaded.", publishOut, report.RiskScore, report.Verdict))
+			}
+			return nil
+		}
+
+		if !publishYes && !flags.JSON {
+			fmt.Fprintf(out, "Publish %s (%s) to %s? [y/N] ", report.Artifact.Name, shortSHA(report.Artifact.SHA256), storeURL())
+			reader := bufio.NewReader(os.Stdin)
+			ans, _ := reader.ReadString('\n')
+			if strings.TrimSpace(strings.ToLower(ans)) != "y" && strings.TrimSpace(strings.ToLower(ans)) != "yes" {
+				fmt.Fprintln(out, renderWarn("Aborted. Nothing uploaded (attestation kept at %s).", publishOut))
+				return &exitError{msg: "publish cancelled by user"}
+			}
+		}
+
+		client := &uploader.Client{
+			StoreURL: storeURL(),
+			TokenFunc: func(ctx context.Context) (string, error) {
+				return ensureToken(ctx)
+			},
+		}
+		result, err := client.Publish(ctx, uploader.PublishRequest{
+			ArtifactPath:    artifact,
+			AttestationJSON: attestationJSON,
+			ProjectID:       publishProjectID,
+			Name:            publishName,
+			Slug:            publishSlug,
+			CategoryID:      publishCategoryID,
+		})
+		if err != nil {
+			return err
+		}
+
+		if flags.JSON {
+			data, _ := json.Marshal(map[string]any{
+				"uploaded": true, "project_id": result.Project.ID, "slug": result.Project.Slug,
+				"url": result.URL, "artifact_sha256": report.Artifact.SHA256,
+				"attestation_sha256": result.AttestationSHA, "verdict": report.Verdict,
+			})
+			fmt.Fprintln(out, string(data))
+			return nil
+		}
+		fmt.Fprintln(out, renderOK("✓ Published %s to the citrs store.", report.Artifact.Name))
+		if result.Project.ID != "" {
+			fmt.Fprintf(out, "  Project:  %s\n", result.Project.ID)
+		}
+		if result.URL != "" {
+			fmt.Fprintf(out, "  URL:      %s\n", result.URL)
+		}
+		fmt.Fprintf(out, "  Attestation: %s (signed, SHA-256 %s…)\n", publishOut, shortSHA(report.Artifact.SHA256))
+		return nil
+	},
+}
+
+func init() {
+	publishCmd.Flags().BoolVar(&publishYes, "yes", false, "skip confirmation prompt")
+	publishCmd.Flags().StringVar(&publishOut, "out", "scan-attestation.json", "attestation report path")
+	publishCmd.Flags().StringVar(&publishProjectID, "project-id", "", "update this existing project (default: create new)")
+	publishCmd.Flags().StringVar(&publishName, "name", "", "app name (create mode)")
+	publishCmd.Flags().StringVar(&publishSlug, "slug", "", "app slug (create mode)")
+	publishCmd.Flags().StringVar(&publishCategoryID, "category-id", "", "store category ID (create mode)")
+}
