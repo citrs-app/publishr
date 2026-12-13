@@ -116,11 +116,15 @@ def main() -> int:
         "PSET_DISPATCH_TOKEN",
     )
     r2_key_id = prompt_hidden(
-        "R2 access key id (citrs-software, Object Read)", "PSET_R2_ACCESS_KEY_ID"
+        "R2 access key id (citrs-software, Object Read/Write)", "PSET_R2_ACCESS_KEY_ID"
     )
     r2_secret = prompt_hidden("R2 secret access key", "PSET_R2_SECRET_ACCESS_KEY")
 
     ok = cf_put_worker_secret(token, account, "GH_SCAN_DISPATCH_TOKEN", dispatch)
+    # Same R2 credentials double as the Worker's presign signer
+    # (init endpoint mints PUT URLs with R2_S3_* secrets).
+    ok &= cf_put_worker_secret(token, account, "R2_S3_ACCESS_KEY_ID", r2_key_id)
+    ok &= cf_put_worker_secret(token, account, "R2_S3_SECRET_ACCESS_KEY", r2_secret)
     ok &= gh_secret("R2_ACCOUNT_ID", account)
     ok &= gh_secret("R2_ACCESS_KEY_ID", r2_key_id)
     ok &= gh_secret("R2_SECRET_ACCESS_KEY", r2_secret)
