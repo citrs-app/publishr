@@ -124,6 +124,9 @@ func sortFindings(findings []analyzer.Finding) {
 // (signature verification recomputes over the same struct).
 func Build(cliVersion string, art analyzer.ArtifactInfo, rulesetSHA, rulesetVersion, rulesetSource, policySHA string, policyVersion int, filesScanned int, findings []analyzer.Finding, started, finished time.Time) Report {
 	sorted := append([]analyzer.Finding(nil), findings...)
+	if sorted == nil {
+		sorted = []analyzer.Finding{}
+	}
 	sortFindings(sorted)
 	return Report{
 		SchemaVersion: SchemaVersion,
