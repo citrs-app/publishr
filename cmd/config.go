@@ -160,6 +160,22 @@ func ensureToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Keyless CI: GitHub Actions OIDC exchange (when no deviceSign env).
+	if os.Getenv("CITRS_DEVICE_SIGN") == "" && oidcAvailable() {
+		if tok, err := exchangeViaOIDC(ctx, store); err == nil {
+			cfg.Token = tok.AppToken
+			cfg.TokenExpiresAt = tok.AppTokenExpiresAt
+			if tok.Username != "" {
+				cfg.Username = tok.Username
+			}
+			cfg.StoreURL = store
+			if err := saveConfig(cfg); err != nil {
+				return "", err
+			}
+			return tok.AppToken, nil
+		}
+		// Fall through to deviceSign/cached token paths below.
+	}
 	deviceSign := os.Getenv("CITRS_DEVICE_SIGN")
 	if deviceSign == "" {
 		deviceSign = cfg.DeviceSign

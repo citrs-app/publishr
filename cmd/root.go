@@ -167,6 +167,7 @@ func init() {
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(publishCmd)
 	rootCmd.AddCommand(packCmd)
+	rootCmd.AddCommand(linkGithubCmd)
 	rootCmd.AddCommand(versionCmd)
 }
 
