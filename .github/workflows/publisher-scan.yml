@@ -5,10 +5,13 @@ name: publisher-scan
 # repository_dispatch {event_type: publisher-scan, client_payload:
 # {scan_id, project_id, artifact_sha256, r2_key}}.
 #
-# Two independent engines run over the stored package:
+# Three independent engines run over the stored package:
 #   1. publisher-cli itself (pure-Go YARA subset + secret/policy scan)
 #   2. classic YARA (apt) with the same rules/malware.yar
-# Either engine erroring/hitting fails the scan; the verdict is posted
+#   3. ClamAV (apt, signature AV database via freshclam; an unavailable
+#      database degrades to "unavailable" in the detail and does not
+#      change the verdict — the other two engines still gate)
+# Any engine hitting fails the scan; the verdict is posted
 # to the store admin endpoint, which flips projects.publisher_scan_status
 # (failed also demotes the project to tester access).
 #
@@ -40,10 +43,15 @@ jobs:
       - name: Build publisher-cli scanner
         run: go build -o /tmp/publisher-cli .
 
-      - name: Install classic YARA
+      - name: Install classic YARA + ClamAV
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq yara unzip
+          sudo apt-get install -y -qq yara unzip clamav
+
+      - name: Update ClamAV database (non-fatal)
+        continue-on-error: true
+        run: |
+          timeout 600 sudo freshclam --stdout || echo "freshclam unavailable this run"
 
       - name: Download package from R2 (citrs-software)
         env:
@@ -68,12 +76,20 @@ jobs:
           # Format-info rules always hit on real binaries; count only
           # substantive detections.
           hits=$(grep -cvE 'ELF_executable|PE_executable|MachO_executable' yara-hits.txt || true)
+          clam_state=unavailable
+          : > clamav-hits.txt
+          if ls /var/lib/clamav/main.cvd /var/lib/clamav/main.cld /var/lib/clamav/daily.cvd /var/lib/clamav/daily.cld >/dev/null 2>&1; then
+            clamscan -r --infected --no-summary extracted > clamav-hits.txt 2>/dev/null
+            if [ $? -eq 1 ]; then clam_state=infected; else clam_state=clean; fi
+          fi
           {
             echo "publisher-cli scan exit=${cli_rc}"
             echo "classic yara substantive hits=${hits}"
+            echo "clamav=${clam_state}"
             head -n 20 yara-hits.txt
+            head -n 20 clamav-hits.txt
           } > scan-detail.txt
-          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ]; then
+          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ] || [ "$clam_state" = "infected" ]; then
             echo "verdict=failed" >> "$GITHUB_OUTPUT"
           else
             echo "verdict=passed" >> "$GITHUB_OUTPUT"
@@ -93,4 +109,4 @@ jobs:
           curl -fsS -X POST "${API_BASE}/api/admin/publisher/scan-result" \
             -H "Authorization: Bearer ${ADMIN_KEY}" \
             -H "Content-Type: application/json" \
-            -d "{\"scanId\":\"${SCAN_ID}\",\"status\":\"${VERDICT}\",\"scanner\":\"gh-actions:publisher-cli+classic-yara\",\"detail\":${DETAIL}}"
+            -d "{\"scanId\":\"${SCAN_ID}\",\"status\":\"${VERDICT}\",\"scanner\":\"gh-actions:publisher-cli+classic-yara+clamav\",\"detail\":${DETAIL}}"
