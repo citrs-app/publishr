@@ -22,7 +22,7 @@ Exit code is non-zero when a check fails (errors always; warnings
 under --strict). Nothing is uploaded and no source code is read.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		report, findings, err := runScanPipeline(args[0], scanFormat, scanOut)
+		report, findings, err := runScanPipeline(args[0], scanFormat, scanOut, false)
 		if err != nil {
 			return err
 		}

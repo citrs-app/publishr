@@ -166,6 +166,7 @@ func init() {
 	rootCmd.AddCommand(whoamiCmd)
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(publishCmd)
+	rootCmd.AddCommand(packCmd)
 	rootCmd.AddCommand(versionCmd)
 }
 

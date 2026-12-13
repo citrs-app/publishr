@@ -337,3 +337,54 @@ func TestUnsignedMachO(t *testing.T) {
 		t.Fatalf("expected unsigned-macho finding, got %+v", findings)
 	}
 }
+
+func TestStreamingBoundarySpans(t *testing.T) {
+	const window = int64(64 << 10)
+	const overlap = int64(8 << 10)
+	step := window - overlap // 57344
+
+	eicar := []byte("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+	awsKey := []byte("AKIAIOSFODNN7EXAMPLE")
+
+	content := bytes.Repeat([]byte("A"), int(2*step+window+4096))
+	// EICAR straddles the first window end (offset window-10).
+	copy(content[window-10:], eicar)
+	// AWS key straddles the second window end (offset step+window-5),
+	// preceded by a separator so the \b in the detector can match.
+	copy(content[step+window-6:], append(append([]byte{' '}, awsKey...), ' '))
+
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "big.zip")
+	writeZip(t, zipPath, map[string][]byte{"payload.bin": content})
+
+	_, findings, _, err := Scan(ScanOptions{
+		ArtifactPath:       zipPath,
+		Policy:             DefaultPolicy(),
+		Yara:               cachedEngine(t),
+		Limits:             func() Limits { l := DefaultLimits(); l.MaxCompression = 1000000; return l }(),
+		MaxFileScanBytes:   100 << 10, // threshold below file size -> streaming
+		StreamWindowBytes:  window,
+		StreamOverlapBytes: overlap,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundEICAR, foundAWS bool
+	for _, f := range findings {
+		if f.ID == "oversized-artifact" {
+			t.Fatalf("streamed scan must not report oversized-artifact: %+v", f)
+		}
+		if f.Rule == "EICAR_test_file" {
+			foundEICAR = true
+		}
+		if f.Rule == "aws-access-key-id" {
+			foundAWS = true
+		}
+	}
+	if !foundEICAR {
+		t.Fatalf("EICAR spanning window boundary not found; findings=%+v", findings)
+	}
+	if !foundAWS {
+		t.Fatalf("AWS key spanning window boundary not found; findings=%+v", findings)
+	}
+}

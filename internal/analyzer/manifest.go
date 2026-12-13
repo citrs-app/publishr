@@ -92,6 +92,14 @@ var payloadExtensions = map[string][]string{
 	"linux":   {".appimage", ".deb", ".rpm", ".sh"},
 }
 
+// PayloadExtensionsFor returns the allowed payload extensions for a
+// citrs platform ("macos" | "windows" | "linux"), mirroring
+// supportedPayloadExtension in citrs lab's citrsPackage.ts.
+func PayloadExtensionsFor(platform string) ([]string, bool) {
+	exts, ok := payloadExtensions[platform]
+	return exts, ok
+}
+
 var sha256HexRe = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 func checkCitrsPackage(baseDir string, info *ArtifactInfo) []Finding {

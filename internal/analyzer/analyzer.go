@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -49,9 +50,19 @@ type ScanOptions struct {
 	Policy       *Policy
 	Yara         *Engine // may be nil (YARA checks skipped with a warning)
 	Limits       Limits
-	// MaxFileScanBytes caps per-file in-memory scanning. Larger files
-	// are scanned up to the cap and reported.
+	// Publish elevates container-opaque findings to errors: publish
+	// requires inspectable .citrs packages, while standalone scan
+	// keeps them informational.
+	Publish bool
+	// MaxFileScanBytes is the in-memory threshold: files up to this
+	// size are scanned whole; larger files use the streaming window
+	// scanner (constant memory, full coverage for patterns up to
+	// StreamOverlapBytes). 0 = 256 MiB.
 	MaxFileScanBytes int64
+	// StreamWindowBytes / StreamOverlapBytes configure the sliding
+	// window for files above MaxFileScanBytes. 0 = 4 MiB / 64 KiB.
+	StreamWindowBytes  int64
+	StreamOverlapBytes int64
 }
 
 func defaultScanCap() int64 { return 256 << 20 }
@@ -199,6 +210,14 @@ func Scan(opts ScanOptions) (*ArtifactInfo, []Finding, int, error) {
 	if scanCap == 0 {
 		scanCap = defaultScanCap()
 	}
+	windowBytes := opts.StreamWindowBytes
+	if windowBytes == 0 {
+		windowBytes = 4 << 20
+	}
+	overlapBytes := opts.StreamOverlapBytes
+	if overlapBytes == 0 {
+		overlapBytes = 64 << 10
+	}
 
 	var findings []Finding
 	filesScanned := 0
@@ -215,7 +234,7 @@ func Scan(opts ScanOptions) (*ArtifactInfo, []Finding, int, error) {
 		if err != nil {
 			return info, nil, 0, err
 		}
-		findings = append(findings, scanFileSet(opts.ArtifactPath, files, policy, opts.Yara, scanCap, &filesScanned)...)
+		findings = append(findings, scanFileSet(opts.ArtifactPath, files, policy, opts.Yara, scanCap, windowBytes, overlapBytes, &filesScanned)...)
 		findings = append(findings, checkBundleMetadata(opts.ArtifactPath, files, policy)...)
 		return info, findings, filesScanned, nil
 	}
@@ -302,15 +321,19 @@ func Scan(opts ScanOptions) (*ArtifactInfo, []Finding, int, error) {
 	}
 
 	if format == FormatDMG || format == FormatPkg || format == FormatMSI || format == FormatRPM {
+		opaqueSev := SevInfo
+		if opts.Publish {
+			opaqueSev = SevError
+		}
 		findings = append(findings, Finding{
-			ID: "container-opaque", Rule: "container-opaque", Severity: SevInfo,
+			ID: "container-opaque", Rule: "container-opaque", Severity: opaqueSev,
 			Message:     fmt.Sprintf("%s containers cannot be unpacked without platform tools; scanned as raw bytes (hash, YARA, secret/entropy). Inner payloads are not individually inspected.", strings.ToUpper(string(format))),
 			Remediation: "For deeper inspection, publish the inner .app/.exe/.deb payload (or wrap it in a .citrs package) and re-run scan on that.",
 		})
 	}
 
 	if hasExtracted && baseDir != "" {
-		findings = append(findings, scanFileSet(baseDir, extracted, policy, opts.Yara, scanCap, &filesScanned)...)
+		findings = append(findings, scanFileSet(baseDir, extracted, policy, opts.Yara, scanCap, windowBytes, overlapBytes, &filesScanned)...)
 		if format == FormatCitrs {
 			findings = append(findings, checkCitrsPackage(baseDir, info)...)
 		}
@@ -319,21 +342,18 @@ func Scan(opts ScanOptions) (*ArtifactInfo, []Finding, int, error) {
 		}
 		findings = append(findings, checkBundleMetadata(baseDir, extracted, policy)...)
 	} else {
-		// Raw single-file scan.
-		data, err := readCapped(opts.ArtifactPath, scanCap)
+		// Raw single-file scan (streaming above the threshold).
+		fileFindings, err := scanOneFile(opts.ArtifactPath, info.Name, policy, opts.Yara, scanCap, windowBytes, overlapBytes)
 		if err != nil {
 			return info, findings, 0, err
 		}
 		filesScanned++
-		findings = append(findings, scanBytes(info.Name, data, policy, opts.Yara)...)
-		if st.Size() > scanCap {
-			findings = append(findings, Finding{
-				ID: "oversized-artifact", Rule: "oversized-artifact", Severity: SevWarning,
-				Message:     fmt.Sprintf("artifact is %d bytes; scanned first %d bytes", st.Size(), scanCap),
-				Remediation: "If this is expected (large game/media payload), note it in release notes; consider splitting payload assets so the full artifact is scanned.",
-			})
+		findings = append(findings, fileFindings...)
+		sigData, err := readCapped(opts.ArtifactPath, 4<<20)
+		if err != nil {
+			return info, findings, 0, err
 		}
-		findings = append(findings, checkBinarySignature(opts.ArtifactPath, data, format, policy)...)
+		findings = append(findings, checkBinarySignature(opts.ArtifactPath, sigData, format, policy)...)
 	}
 
 	return info, findings, filesScanned, nil
@@ -367,7 +387,7 @@ func readCapped(path string, cap int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, cap))
 }
 
-func scanFileSet(baseDir string, rels []string, policy *Policy, yara *Engine, scanCap int64, filesScanned *int) []Finding {
+func scanFileSet(baseDir string, rels []string, policy *Policy, yara *Engine, threshold, windowBytes, overlapBytes int64, filesScanned *int) []Finding {
 	var findings []Finding
 	for _, rel := range rels {
 		abs := filepath.Join(baseDir, filepath.FromSlash(rel))
@@ -379,7 +399,7 @@ func scanFileSet(baseDir string, rels []string, policy *Policy, yara *Engine, sc
 			continue
 		}
 		*filesScanned++
-		data, err := readCapped(abs, scanCap)
+		fileFindings, err := scanOneFile(abs, rel, policy, yara, threshold, windowBytes, overlapBytes)
 		if err != nil {
 			findings = append(findings, Finding{
 				ID: "read-error", Rule: "read-error", Severity: SevWarning, File: rel,
@@ -388,13 +408,93 @@ func scanFileSet(baseDir string, rels []string, policy *Policy, yara *Engine, sc
 			})
 			continue
 		}
-		_ = st
-		findings = append(findings, scanBytes(rel, data, policy, yara)...)
+		findings = append(findings, fileFindings...)
 	}
 	return findings
 }
 
+// scanOneFile scans a single file. Files up to threshold are read whole
+// (exact legacy behavior); larger files use the streaming window scanner
+// below (constant memory, full coverage).
+func scanOneFile(path, label string, policy *Policy, yara *Engine, threshold, windowBytes, overlapBytes int64) ([]Finding, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() <= threshold {
+		data, err := readCapped(path, st.Size())
+		if err != nil {
+			return nil, err
+		}
+		return scanBytesAt(label, data, policy, yara, 0, 0), nil
+	}
+	return scanFileStreaming(path, label, policy, yara, windowBytes, overlapBytes)
+}
+
+// scanFileStreaming scans a large file through overlapping windows.
+// Windows advance by (window-overlap); findings are reported with
+// absolute offsets/lines and de-duplicated (the same match found in
+// two overlapping windows is emitted once). Patterns longer than the
+// overlap may be missed at a window boundary — overlap (64 KiB by
+// default) dwarfs every bundled rule string and credential token.
+func scanFileStreaming(path, label string, policy *Policy, yara *Engine, windowBytes, overlapBytes int64) ([]Finding, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := st.Size()
+	if overlapBytes >= windowBytes {
+		overlapBytes = windowBytes / 4
+	}
+	step := windowBytes - overlapBytes
+	if step <= 0 {
+		step = windowBytes
+	}
+	buf := make([]byte, windowBytes)
+	var findings []Finding
+	seen := map[string]bool{}
+	lineBase := 0
+	for start := int64(0); start < size; start += step {
+		end := start + windowBytes
+		if end > size {
+			end = size
+		}
+		n, readErr := f.ReadAt(buf[:end-start], start)
+		if readErr != nil && readErr != io.EOF {
+			return nil, readErr
+		}
+		windowFindings := scanBytesAt(label, buf[:n], policy, yara, start, lineBase)
+		for _, fd := range windowFindings {
+			key := fd.ID + "|" + fmt.Sprint(fd.Line) + "|" + fd.Evidence
+			if !seen[key] {
+				seen[key] = true
+				findings = append(findings, fd)
+			}
+		}
+		advance := step
+		if advance > int64(n) {
+			advance = int64(n)
+		}
+		lineBase += bytes.Count(buf[:advance], []byte("\n"))
+		if end >= size {
+			break
+		}
+	}
+	return findings, nil
+}
+
 func scanBytes(fileLabel string, data []byte, policy *Policy, yara *Engine) []Finding {
+	return scanBytesAt(fileLabel, data, policy, yara, 0, 0)
+}
+
+// scanBytesAt scans one in-memory window. baseOffset shifts YARA match
+// offsets to absolute file offsets; baseLine shifts secret line numbers.
+func scanBytesAt(fileLabel string, data []byte, policy *Policy, yara *Engine, baseOffset int64, baseLine int) []Finding {
 	var findings []Finding
 	if yara != nil {
 		matches, err := yara.ScanBytes(fileLabel, data)
@@ -406,6 +506,9 @@ func scanBytes(fileLabel string, data []byte, policy *Policy, yara *Engine) []Fi
 			})
 		} else {
 			for _, m := range matches {
+				for i := range m.Offsets {
+					m.Offsets[i] += baseOffset
+				}
 				sev := SevError
 				switch m.Meta["severity"] {
 				case "warning", "warn":
@@ -436,6 +539,12 @@ func scanBytes(fileLabel string, data []byte, policy *Policy, yara *Engine) []Fi
 			allowed[strings.ToLower(h)] = true
 		}
 	}
-	findings = append(findings, ScanSecrets(fileLabel, data, allowed)...)
+	secretFindings := ScanSecrets(fileLabel, data, allowed)
+	for i := range secretFindings {
+		if secretFindings[i].Line > 0 {
+			secretFindings[i].Line += baseLine
+		}
+	}
+	findings = append(findings, secretFindings...)
 	return findings
 }

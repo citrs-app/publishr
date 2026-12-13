@@ -1,13 +1,16 @@
 package cmd
 
 import (
+	"archive/zip"
 	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/citrs-app/publisher-cli/internal/analyzer"
 	"github.com/citrs-app/publisher-cli/internal/uploader"
 	"github.com/spf13/cobra"
 )
@@ -51,13 +54,20 @@ publish a .citrs built by citrs lab's app pipeline.`,
 			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publisher-cli scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
 		}
 
+		// Publish accepts only .citrs packages (the store's ingestion
+		// format). Reject raw/opaque payloads before token checks or
+		// scanning so failures are instant and actionable.
+		if err := enforceCitrs(artifact); err != nil {
+			return err
+		}
+
 		if !flags.DryRun {
 			if _, err := ensureToken(ctx); err != nil {
 				return err
 			}
 		}
 
-		report, findings, err := runScanPipeline(artifact, scanFormat, publishOut)
+		report, findings, err := runScanPipeline(artifact, scanFormat, publishOut, true)
 		if err != nil {
 			return err
 		}
@@ -157,4 +167,60 @@ func init() {
 	publishCmd.Flags().StringVar(&publishSlug, "slug", "", "app slug (create mode)")
 	publishCmd.Flags().StringVar(&publishCategoryID, "category-id", "", "store category ID (create mode)")
 	publishCmd.Flags().BoolVar(&publishRotateKey, "rotate-signing-key", false, "replace the signing key bound to your account (use after key loss/rotation; other devices must rotate too)")
+}
+
+// enforceCitrs rejects anything that is not a .citrs archive (zip with
+// a root citrs.json) before publish scans or uploads. Raw payloads
+// must go through `publisher-cli pack` first — the store only ingests
+// .citrs packages, and opaque containers cannot be inspected deeply.
+func enforceCitrs(path string) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat artifact: %w", err)
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	platformHint := map[string]string{
+		".dmg": "macos", ".pkg": "macos", ".mpkg": "macos",
+		".exe": "windows", ".msi": "windows", ".msix": "windows",
+		".appimage": "linux", ".deb": "linux", ".rpm": "linux", ".sh": "linux",
+	}[ext]
+	packHint := "publisher-cli pack --name \"My App\" --platform <macos|windows|linux>=<payload>"
+	if platformHint != "" {
+		packHint = fmt.Sprintf("publisher-cli pack --name \"My App\" --platform %s=%s", platformHint, path)
+	}
+	if st.IsDir() {
+		return fmt.Errorf("publish requires a .citrs package; %s is a directory. Package it first:\n  %s", path, packHint)
+	}
+	header := make([]byte, 512)
+	if f, err := os.Open(path); err == nil {
+		n, _ := f.Read(header)
+		header = header[:n]
+		f.Close()
+	}
+	format := analyzer.DetectFormat(path, header, false)
+	if ext == ".citrs" || format == analyzer.FormatCitrs || format == analyzer.FormatZip {
+		if zipHasCitrsJSON(path) {
+			return nil
+		}
+		return fmt.Errorf("publish requires a .citrs package: %s is not a valid .citrs archive (no citrs.json at zip root). Repackage:\n  %s", path, packHint)
+	}
+	extLabel := ""
+	if ext != "" {
+		extLabel = " (" + ext + ")"
+	}
+	return fmt.Errorf("publish requires a .citrs package (got %s%s); raw payloads are not published directly. Package it first:\n  %s", format, extLabel, packHint)
+}
+
+func zipHasCitrsJSON(path string) bool {
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	for _, f := range r.File {
+		if f.Name == "citrs.json" {
+			return true
+		}
+	}
+	return false
 }

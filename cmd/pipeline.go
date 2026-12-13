@@ -20,7 +20,7 @@ func (e *exitError) Error() string { return e.msg }
 // runScanPipeline resolves rules/policy, scans the artifact, builds and
 // signs the attestation, and writes it to outPath. It returns the report
 // plus any updater warnings as findings.
-func runScanPipeline(artifactPath, formatOverride, outPath string) (*attestation.Report, []analyzer.Finding, error) {
+func runScanPipeline(artifactPath, formatOverride, outPath string, publishMode bool) (*attestation.Report, []analyzer.Finding, error) {
 	bundled := BundledRules
 	if bundled == nil {
 		return nil, nil, fmt.Errorf("bundled rules unavailable (binary built without embedded rules)")
@@ -36,6 +36,7 @@ func runScanPipeline(artifactPath, formatOverride, outPath string) (*attestation
 		Format:       formatOverride,
 		Policy:       resolved.Policy,
 		Yara:         resolved.Engine,
+		Publish:      publishMode,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("scan artifact: %w", err)
