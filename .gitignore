@@ -4,3 +4,4 @@ publisher-cli.exe
 scan-attestation.json
 *.test
 __pycache__/
+rules-manifest.json

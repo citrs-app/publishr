@@ -1,4 +1,4 @@
-// Command signmanifest signs dist/rules-manifest.json with the citrs
+// Command signmanifest signs ./rules-manifest.json (or $MANIFEST_PATH) with the citrs
 // release Ed25519 key (env PUBLISHER_RULES_SIGNING_KEY, base64 seed;
 // CI secret in citrs-app/publisher-cli). Run by
 // scripts/make-rules-manifest.sh during GoReleaser releases. Without
@@ -28,7 +28,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "signmanifest: signing key must be base64 32-byte seed")
 		os.Exit(1)
 	}
-	path := "dist/rules-manifest.json"
+	path := os.Getenv("MANIFEST_PATH")
+	if path == "" {
+		path = "rules-manifest.json"
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "signmanifest:", err)

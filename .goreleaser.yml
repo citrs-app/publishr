@@ -54,5 +54,5 @@ release:
       name_template: "malware.yar"
     - glob: "rules/store_policy.json"
       name_template: "store_policy.json"
-    - glob: "dist/rules-manifest.json"
+    - glob: "rules-manifest.json"
       name_template: "rules-manifest.json"
