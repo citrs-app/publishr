@@ -130,14 +130,18 @@ func runLogin(cmd *cobra.Command, args []string) error {
 }
 
 func printLoginOK(out io.Writer, cfg *storedConfig) {
+	fp := keyFingerprint(cfg)
 	if flags.JSON {
-		fmt.Fprintf(out, "{\"logged_in\":true,\"username\":%q,\"store\":%q}\n", cfg.Username, storeURL())
+		fmt.Fprintf(out, "{\"logged_in\":true,\"username\":%q,\"store\":%q,\"key_fingerprint\":%q}\n", cfg.Username, storeURL(), fp)
 		return
 	}
 	if cfg.Username != "" {
 		fmt.Fprintln(out, renderOK("✓ Logged in to %s as %s. Device credential stored in publisher-cli config (0600).", storeURL(), cfg.Username))
 	} else {
 		fmt.Fprintln(out, renderOK("✓ Logged in to %s. Device credential stored in publisher-cli config (0600).", storeURL()))
+	}
+	if fp != "" {
+		fmt.Fprintf(out, "  Attestation signing key fingerprint: %s (the store binds this key to your account on first publish)\n", fp)
 	}
 }
 

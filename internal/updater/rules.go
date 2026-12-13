@@ -16,7 +16,9 @@
 package updater
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -42,6 +44,47 @@ type Manifest struct {
 	RulesSHA256   string `json:"rules_sha256"`
 	PolicySHA256  string `json:"policy_sha256"`
 	MinCLIVersion string `json:"min_cli_version,omitempty"`
+	// SignatureB64 is the Ed25519 signature over ManifestPayload,
+	// made with the citrs release signing key (private half lives in
+	// the publisher-cli repo's Actions secrets, never in this repo).
+	SignatureB64 string `json:"signature_b64,omitempty"`
+}
+
+// RulesSigningPubKeyB64 is the embedded citrs release public key
+// (fingerprint 9613c0965bdccb0e) anchoring rules-manifest trust.
+// It is a var (not const) solely so in-package tests can substitute a
+// test key; production code never changes it.
+var RulesSigningPubKeyB64 = "AffAi6QrRs3B2pHppGF8SNYNXhSN9db+9+x8QBk3usY="
+
+// ManifestPayload is the canonical signed byte payload for a manifest.
+// scripts/signmanifest must produce identical bytes (it calls this).
+func ManifestPayload(m Manifest) []byte {
+	return []byte(fmt.Sprintf("version=%s\nrules_sha256=%s\npolicy_sha256=%s\nmin_cli_version=%s\n",
+		m.Version, m.RulesSHA256, m.PolicySHA256, m.MinCLIVersion))
+}
+
+// VerifyManifest checks the manifest Ed25519 signature against the
+// embedded release pubkey. Unsigned manifests are rejected unless
+// CITRS_RULES_ALLOW_UNSIGNED=1 (local development only).
+func VerifyManifest(m Manifest) error {
+	pub, err := base64.StdEncoding.DecodeString(RulesSigningPubKeyB64)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("embedded rules signing key invalid")
+	}
+	if strings.TrimSpace(m.SignatureB64) == "" {
+		if os.Getenv("CITRS_RULES_ALLOW_UNSIGNED") == "1" {
+			return nil
+		}
+		return fmt.Errorf("rules manifest is unsigned; refusing remote rules (set CITRS_RULES_ALLOW_UNSIGNED=1 only for local development)")
+	}
+	sig, err := base64.StdEncoding.DecodeString(m.SignatureB64)
+	if err != nil {
+		return fmt.Errorf("rules manifest signature not base64")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pub), ManifestPayload(m), sig) {
+		return fmt.Errorf("rules manifest signature invalid; refusing remote rules")
+	}
+	return nil
 }
 
 // Resolved is the effective engine + policy + provenance for a scan.
@@ -165,6 +208,9 @@ func fetchRemote(timeout time.Duration) (*fetched, error) {
 	if err := json.Unmarshal(manifestBytes, &m); err != nil {
 		return nil, fmt.Errorf("parse rules manifest: %w", err)
 	}
+	if err := VerifyManifest(m); err != nil {
+		return nil, err
+	}
 	if m.RulesSHA256 == "" || m.PolicySHA256 == "" {
 		return nil, fmt.Errorf("rules manifest missing hashes")
 	}
@@ -229,6 +275,9 @@ func loadCache(dir string) (*Resolved, error) {
 	}
 	var m Manifest
 	if err := json.Unmarshal(manBytes, &m); err != nil {
+		return nil, err
+	}
+	if err := VerifyManifest(m); err != nil {
 		return nil, err
 	}
 	rulesBytes, err := os.ReadFile(filepath.Join(dir, "malware.yar"))

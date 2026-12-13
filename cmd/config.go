@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -187,6 +189,30 @@ func ensureToken(ctx context.Context) (string, error) {
 		return cfg.Token, nil
 	}
 	return "", fmt.Errorf("not logged in; run: publisher-cli login (or set CITRS_DEVICE_SIGN in CI)")
+}
+
+// keyFingerprint returns the attestation key fingerprint (sha256 of the
+// public key, first 16 hex chars) shown at login/whoami so developers
+// can confirm key continuity. Empty when no key exists yet.
+func keyFingerprint(cfg *storedConfig) string {
+	if cfg.PublicKeyB64 == "" {
+		if cfg.SignKeyB64 == "" {
+			return ""
+		}
+		seed, err := base64.StdEncoding.DecodeString(cfg.SignKeyB64)
+		if err != nil || len(seed) != ed25519.SeedSize {
+			return ""
+		}
+		pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+		fp := sha256.Sum256(pub)
+		return hex.EncodeToString(fp[:])[:16]
+	}
+	pub, err := base64.StdEncoding.DecodeString(cfg.PublicKeyB64)
+	if err != nil {
+		return ""
+	}
+	fp := sha256.Sum256(pub)
+	return hex.EncodeToString(fp[:])[:16]
 }
 
 // ephemeralSigningKey is used for scan-only runs before login. The

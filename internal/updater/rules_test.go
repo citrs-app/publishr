@@ -1,7 +1,10 @@
 package updater
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -24,9 +27,28 @@ func bundledFS() fstest.MapFS {
 
 const remoteRules = "rule RemoteRule { meta: description = \"remote\" severity = \"error\" strings: $a = \"evil\" ascii condition: any of them }"
 
+func useTestSigningKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := RulesSigningPubKeyB64
+	RulesSigningPubKeyB64 = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { RulesSigningPubKeyB64 = old })
+	return priv
+}
+
+func signTestManifest(t *testing.T, priv ed25519.PrivateKey, m Manifest) Manifest {
+	t.Helper()
+	m.SignatureB64 = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, ManifestPayload(m)))
+	return m
+}
+
 func TestResolveRemoteWithHashCheck(t *testing.T) {
+	priv := useTestSigningKey(t)
 	policy := []byte(`{"version":2,"unsigned_severity":"error"}`)
-	manifest := Manifest{Version: "v9", RulesSHA256: shaHex([]byte(remoteRules)), PolicySHA256: shaHex(policy)}
+	manifest := signTestManifest(t, priv, Manifest{Version: "v9", RulesSHA256: shaHex([]byte(remoteRules)), PolicySHA256: shaHex(policy)})
 	manBytes, _ := json.Marshal(manifest)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

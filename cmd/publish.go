@@ -12,6 +12,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// publishMaxBytes mirrors the server-side cap (PUBLISHER_MAX_PACKAGE_BYTES,
+// default 256 MiB) in citrs app/lib/publisher-attestation.ts.
+const publishMaxBytes = 256 << 20
+
 var publishYes bool
 var publishOut string
 var publishProjectID string
@@ -37,6 +41,14 @@ publish a .citrs built by citrs lab's app pipeline.`,
 		artifact := args[0]
 		ctx := cmd.Context()
 		out := cmd.OutOrStdout()
+
+		// The store ingestion path buffers packages in the Worker, so
+		// publish caps at 256 MiB (server enforces the same cap with
+		// HTTP 413). `scan` has no such cap. Direct-to-R2 streamed
+		// uploads will lift this when the store ships them.
+		if st, err := os.Stat(artifact); err == nil && st.Size() > publishMaxBytes {
+			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publisher-cli scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
+		}
 
 		if !flags.DryRun {
 			if _, err := ensureToken(ctx); err != nil {

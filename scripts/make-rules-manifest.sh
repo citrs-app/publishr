@@ -29,3 +29,11 @@ cat > dist/rules-manifest.json <<EOF
 EOF
 
 echo "wrote dist/rules-manifest.json (version ${VERSION})"
+
+# Sign when the release key is present (CI secret). Unsigned manifests
+# are refused by the CLI updater outside local development.
+if [ -n "${PUBLISHER_RULES_SIGNING_KEY:-}" ]; then
+  go run ./scripts/signmanifest
+else
+  echo "PUBLISHER_RULES_SIGNING_KEY unset; manifest unsigned (local dev only)"
+fi

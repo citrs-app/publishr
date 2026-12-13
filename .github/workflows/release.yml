@@ -25,3 +25,7 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs rules-manifest.json (embedded pubkey in
+          # internal/updater). Rotate by generating a keypair,
+          # updating RulesSigningPubKeyB64, and resetting this secret.
+          PUBLISHER_RULES_SIGNING_KEY: ${{ secrets.PUBLISHER_RULES_SIGNING_KEY }}
