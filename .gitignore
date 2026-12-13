@@ -3,3 +3,4 @@ publisher-cli
 publisher-cli.exe
 scan-attestation.json
 *.test
+__pycache__/
