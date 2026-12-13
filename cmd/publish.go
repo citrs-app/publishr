@@ -26,6 +26,7 @@ var publishName string
 var publishSlug string
 var publishCategoryID string
 var publishRotateKey bool
+var publishAccess string
 
 var publishCmd = &cobra.Command{
 	Use:   "publish <artifact>",
@@ -122,10 +123,13 @@ publish a .citrs built by citrs lab's app pipeline.`,
 		result, err := client.Publish(ctx, uploader.PublishRequest{
 			ArtifactPath:     artifact,
 			AttestationJSON:  attestationJSON,
+			ArtifactSHA256:   report.Artifact.SHA256,
+			ArtifactSize:     report.Artifact.Size,
 			ProjectID:        publishProjectID,
 			Name:             publishName,
 			Slug:             publishSlug,
 			CategoryID:       publishCategoryID,
+			Access:           publishAccess,
 			RotateSigningKey: publishRotateKey,
 		})
 		if err != nil {
@@ -150,7 +154,11 @@ publish a .citrs built by citrs lab's app pipeline.`,
 		}
 		fmt.Fprintf(out, "  Attestation: %s (signed, SHA-256 %s…)\n", publishOut, shortSHA(report.Artifact.SHA256))
 		if result.ScanID != "" {
-			fmt.Fprintf(out, "  Server rescan: queued (%s) — the store re-scans every release server-side; a failed rescan blocks downloads.\n", result.ScanID)
+			status := result.ScanStatus
+			if status == "" {
+				status = "pending_scan"
+			}
+			fmt.Fprintf(out, "  Server rescan: %s (%s) — nothing is live until the server-side scan passes and promotes the release.\n", status, result.ScanID)
 		}
 		if publishRotateKey {
 			fmt.Fprintln(out, renderWarn("  Signing key rotated: the store now binds attestations to your new key. Other devices with the old key will be rejected until they rotate too."))
@@ -167,6 +175,7 @@ func init() {
 	publishCmd.Flags().StringVar(&publishSlug, "slug", "", "app slug (create mode)")
 	publishCmd.Flags().StringVar(&publishCategoryID, "category-id", "", "store category ID (create mode)")
 	publishCmd.Flags().BoolVar(&publishRotateKey, "rotate-signing-key", false, "replace the signing key bound to your account (use after key loss/rotation; other devices must rotate too)")
+	publishCmd.Flags().StringVar(&publishAccess, "access", "public", "access level after promotion: public|tester")
 }
 
 // enforceCitrs rejects anything that is not a .citrs archive (zip with

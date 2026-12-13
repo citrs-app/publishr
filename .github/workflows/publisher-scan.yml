@@ -1,24 +1,28 @@
 name: publisher-scan
 
 # Asynchronous server-side rescan for every publisher-cli upload.
-# Triggered by the store Worker (POST /api/desktop/publish) via
-# repository_dispatch {event_type: publisher-scan, client_payload:
+# Triggered by the store Worker (POST /api/desktop/publish/commit or
+# the legacy publish route) via repository_dispatch
+# {event_type: publisher-scan, client_payload:
 # {scan_id, project_id, artifact_sha256, r2_key}}.
 #
-# Four independent engines run over the stored package:
+# Pipeline: deep-unpack the .citrs payloads (7z/bsdtar/dmg2img/
+# rpm2cpio/ar, capped), then four independent engines over the outer
+# package, extracted payloads, and unpacked inners:
 #   1. publisher-cli itself (pure-Go YARA subset + secret/policy scan)
 #   2. classic YARA (apt) with rules/malware-lite.yar
-#   3. YARA-X yr (pinned v1.25.0, sha256-verified) with rules/malware-full.yar
-#   4. ClamAV (apt, signature AV database via freshclam; an unavailable
-#      database degrades to "unavailable" in the detail and does not
-#      change the verdict — the other engines still gate)
-# Any engine hitting fails the scan; the verdict is posted
-# to the store admin endpoint, which flips projects.publisher_scan_status
-# (failed also demotes the project to tester access).
+#   3. YARA-X yr (pinned v1.25.0, sha256-verified) with malware-full.yar
+#   4. ClamAV (apt, signature AV database via freshclam; unavailable
+#      DB degrades to "unavailable" and does not change the verdict)
+# Plus osslsigncode verify records for PE payloads (detail only).
+# Any engine hit -> fail. publisher-cli verdict warn (or capped
+# unpack) -> warn (needs admin approval). Otherwise pass +
+# scanner-reported entries for promotion.
 #
 # Required repository secrets (Settings > Secrets > Actions):
 #   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
-#     S3 credentials with read-only access to bucket `citrs-software`.
+#     S3 credentials with read access to bucket `citrs-software`
+#     (Cloudflare R2; the aws CLI below is only an S3 client).
 #   PUBLISHER_ADMIN_API_KEY
 #     Same value as the Worker secret ADMIN_API_KEY.
 # Optional repo variable:
@@ -27,6 +31,11 @@ name: publisher-scan
 on:
   repository_dispatch:
     types: [publisher-scan]
+  workflow_dispatch:
+    inputs:
+      scan_id:
+        description: "Scan ID to report against (manual runs only)"
+        required: true
 
 permissions:
   contents: read
@@ -34,7 +43,7 @@ permissions:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -44,10 +53,12 @@ jobs:
       - name: Build publisher-cli scanner
         run: go build -o /tmp/publisher-cli .
 
-      - name: Install classic YARA + ClamAV
+      - name: Install engines + unpackers (best-effort groups)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq yara unzip clamav
+          sudo apt-get install -y -qq yara unzip clamav || true
+          sudo apt-get install -y -qq p7zip-full libarchive-tools || true
+          sudo apt-get install -y -qq rpm cpio dmg2img osslsigncode || true
 
       - name: Update ClamAV database (non-fatal)
         continue-on-error: true
@@ -56,7 +67,7 @@ jobs:
 
       # YARA-X (yr) v1.25.0, pinned + sha256-verified. Best-effort: if
       # the download/checksum fails the leg is logged as unavailable
-      # and the other three engines still gate the verdict.
+      # and the other engines still gate the verdict.
       - name: Install YARA-X (pinned)
         continue-on-error: true
         run: |
@@ -79,43 +90,97 @@ jobs:
           aws s3 cp "s3://citrs-software/${R2_KEY}" pkg.citrs \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
-      - name: Scan with both engines
+      - name: Unpack payloads + report entries
+        id: unpack
+        run: |
+          set +e
+          WORK=$(pwd)
+          mkdir -p extracted inner
+          unzip -o -q pkg.citrs -d extracted
+          python3 scripts/scan_entries.py pkg.citrs entries.json || echo "entries_failed=true" >> "$GITHUB_OUTPUT"
+          : > unpack-notes.txt
+          for f in extracted/payload/*/*; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            out="inner/$base"
+            mkdir -p "$out"
+            case "$f" in
+              *.dmg)
+                timeout 120 dmg2img "$f" "$out/image" >>unpack-notes.txt 2>&1 || \
+                timeout 120 7z x -y -o"$out" "$f" >>unpack-notes.txt 2>&1 || echo "unpack failed: $f" >> unpack-notes.txt ;;
+              *.pkg|*.mpkg)
+                timeout 120 bsdtar -xf "$f" -C "$out" >>unpack-notes.txt 2>&1 || \
+                timeout 120 7z x -y -o"$out" "$f" >>unpack-notes.txt 2>&1 || echo "unpack failed: $f" >> unpack-notes.txt ;;
+              *.msi)
+                timeout 120 7z x -y -o"$out" "$f" >>unpack-notes.txt 2>&1 || echo "unpack failed: $f" >> unpack-notes.txt ;;
+              *.rpm)
+                timeout 120 sh -c 'rpm2cpio "$1" | cpio -idu -D "$2" --quiet' _ "$WORK/$f" "$out" >>unpack-notes.txt 2>&1 || echo "unpack failed: $f" >> unpack-notes.txt ;;
+              *.deb)
+                (cd "$out" && ar x "$WORK/$f" >>"$WORK/unpack-notes.txt" 2>&1; for t in data.tar.*; do [ -f "$t" ] && tar -xf "$t" >>"$WORK/unpack-notes.txt" 2>&1; done) || echo "unpack failed: $f" >> unpack-notes.txt ;;
+              *.AppImage)
+                (cd "$out" && timeout 60 "$WORK/$f" --appimage-extract >>"$WORK/unpack-notes.txt" 2>&1) || echo "unpack failed: $f" >> unpack-notes.txt ;;
+              *) : ;;
+            esac
+          done
+          : > osslsigncode.txt
+          for f in extracted/payload/*/*.exe extracted/payload/*/*.msi; do
+            [ -f "$f" ] || continue
+            if command -v osslsigncode >/dev/null; then
+              echo "== $f" >> osslsigncode.txt
+              osslsigncode verify -in "$f" >> osslsigncode.txt 2>&1 || echo "osslsigncode: unsigned/invalid: $f" >> osslsigncode.txt
+            fi
+          done
+          count=$(find extracted inner -type f 2>/dev/null | wc -l)
+          size_mb=$(du -sm extracted inner 2>/dev/null | awk '{s+=$1} END {print s+0}')
+          echo "unpacked files=${count} size_mb=${size_mb}" >> unpack-notes.txt
+          if [ "$count" -gt 10000 ] || [ "$size_mb" -gt 4096 ]; then
+            echo "unpack_capped=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scan with all engines
         id: scan
+        env:
+          UNPACK_CAPPED: ${{ steps.unpack.outputs.unpack_capped }}
+          ENTRIES_FAILED: ${{ steps.unpack.outputs.entries_failed }}
         run: |
           set +e
           /tmp/publisher-cli --offline scan pkg.citrs --out rescan-attestation.json
           cli_rc=$?
-          mkdir -p extracted
-          unzip -o -q pkg.citrs -d extracted
-          yara -r rules/malware-lite.yar extracted > yara-hits.txt 2>/dev/null
+          cli_verdict=$(python3 -c "import json; print(json.load(open('rescan-attestation.json')).get('verdict','fail'))" 2>/dev/null || echo fail)
+          yara -r rules/malware-lite.yar extracted inner > yara-hits.txt 2>/dev/null
           # Format-info rules always hit on real binaries; count only
           # substantive detections.
           hits=$(grep -cvE 'ELF_executable|PE_executable|MachO_executable' yara-hits.txt || true)
           clam_state=unavailable
           : > clamav-hits.txt
           if ls /var/lib/clamav/main.cvd /var/lib/clamav/main.cld /var/lib/clamav/daily.cvd /var/lib/clamav/daily.cld >/dev/null 2>&1; then
-            clamscan -r --infected --no-summary extracted > clamav-hits.txt 2>/dev/null
+            clamscan -r --infected --no-summary extracted inner > clamav-hits.txt 2>/dev/null
             if [ $? -eq 1 ]; then clam_state=infected; else clam_state=clean; fi
           fi
           yr_state=unavailable
           : > yara-x-hits.txt
           if [ -x /tmp/yr ]; then
-            /tmp/yr scan rules/malware-full.yar extracted > yara-x-hits.txt 2>/dev/null
+            /tmp/yr scan rules/malware-full.yar extracted inner > yara-x-hits.txt 2>/dev/null
             if [ -s yara-x-hits.txt ]; then yr_state=hit; else yr_state=clean; fi
           fi
           {
-            echo "publisher-cli scan exit=${cli_rc}"
+            echo "publisher-cli scan exit=${cli_rc} verdict=${cli_verdict}"
             echo "classic yara substantive hits=${hits}"
             echo "clamav=${clam_state}"
             echo "yara-x=${yr_state}"
+            echo "unpack_capped=${UNPACK_CAPPED:-false} entries_failed=${ENTRIES_FAILED:-false}"
             head -n 20 yara-hits.txt
             head -n 20 clamav-hits.txt
             head -n 20 yara-x-hits.txt
+            head -n 20 unpack-notes.txt
+            head -n 20 osslsigncode.txt
           } > scan-detail.txt
-          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ] || [ "$clam_state" = "infected" ] || [ "$yr_state" = "hit" ]; then
-            echo "verdict=failed" >> "$GITHUB_OUTPUT"
+          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ] || [ "$clam_state" = "infected" ] || [ "$yr_state" = "hit" ] || [ "$ENTRIES_FAILED" = "true" ]; then
+            echo "verdict=fail" >> "$GITHUB_OUTPUT"
+          elif [ "$cli_verdict" = "warn" ] || [ "$UNPACK_CAPPED" = "true" ]; then
+            echo "verdict=warn" >> "$GITHUB_OUTPUT"
           else
-            echo "verdict=passed" >> "$GITHUB_OUTPUT"
+            echo "verdict=pass" >> "$GITHUB_OUTPUT"
           fi
           cat scan-detail.txt
 
@@ -123,13 +188,28 @@ jobs:
         env:
           ADMIN_KEY: ${{ secrets.PUBLISHER_ADMIN_API_KEY }}
           API_BASE: ${{ vars.PUBLISHER_API_BASE || 'https://sparkua.me' }}
-          SCAN_ID: ${{ github.event.client_payload.scan_id }}
+          SCAN_ID: ${{ github.event.client_payload.scan_id || inputs.scan_id }}
           VERDICT: ${{ steps.scan.outputs.verdict }}
         run: |
           test -n "$SCAN_ID" || { echo "missing scan_id"; exit 1; }
           test -n "$ADMIN_KEY" || { echo "PUBLISHER_ADMIN_API_KEY secret unset"; exit 1; }
-          DETAIL=$(python3 -c "import json; print(json.dumps(open('scan-detail.txt').read()[:2000]))" 2>/dev/null || echo '""')
+          python3 - <<'PYEOF'
+          import json, os
+          detail = open('scan-detail.txt').read()[:2000]
+          try:
+              entries = json.load(open('entries.json'))
+          except Exception:
+              entries = []
+          body = {
+              "scanId": os.environ["SCAN_ID"],
+              "verdict": os.environ["VERDICT"],
+              "scanner": "gh-actions:publisher-cli+classic-yara+yara-x+clamav+unpack",
+              "detail": detail,
+              "entries": entries,
+          }
+          json.dump(body, open('/tmp/scan-result.json', 'w'))
+          PYEOF
           curl -fsS -X POST "${API_BASE}/api/admin/publisher/scan-result" \
             -H "Authorization: Bearer ${ADMIN_KEY}" \
             -H "Content-Type: application/json" \
-            -d "{\"scanId\":\"${SCAN_ID}\",\"status\":\"${VERDICT}\",\"scanner\":\"gh-actions:publisher-cli+classic-yara+yara-x+clamav\",\"detail\":${DETAIL}}"
+            --data @/tmp/scan-result.json
