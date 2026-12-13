@@ -837,19 +837,25 @@ func (c *condCtx) parseAtom() (bool, error) {
 			}
 			width := map[string]int{"uint8": 1, "uint16": 2, "uint32": 4}[t.val]
 			off := int(offTok.num)
-			if off+width > len(c.data) {
-				return false, nil
-			}
+			inBounds := off+width <= len(c.data)
 			var v uint64
-			for i := 0; i < width; i++ {
-				v |= uint64(c.data[off+i]) << (8 * i)
+			if inBounds {
+				for i := 0; i < width; i++ {
+					v |= uint64(c.data[off+i]) << (8 * i)
+				}
 			}
 			rhs := c.next()
 			if rhs != nil && rhs.kind == "word" && rhs.val == "filesize" {
+				if !inBounds {
+					return false, nil
+				}
 				return compareUint(v, op.val, uint64(len(c.data))), nil
 			}
 			if rhs == nil || rhs.kind != "num" {
 				return false, fmt.Errorf("expected number in %s comparison", t.val)
+			}
+			if !inBounds {
+				return false, nil
 			}
 			return compareUint(v, op.val, rhs.num), nil
 		default:

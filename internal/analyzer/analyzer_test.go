@@ -388,3 +388,49 @@ func TestStreamingBoundarySpans(t *testing.T) {
 		t.Fatalf("AWS key spanning window boundary not found; findings=%+v", findings)
 	}
 }
+
+func TestBundledLiteRulesCompileAndScan(t *testing.T) {
+	src, err := os.ReadFile("../../rules/malware-lite.yar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := CompileRules(string(src))
+	if err != nil {
+		t.Fatalf("compile bundled lite rules: %v", err)
+	}
+	// Short non-PE buffer: uint32(0x3C) is out of bounds — must not
+	// error (regression: early return skipped token consumption).
+	if _, err := eng.ScanBytes("note.txt", []byte("hello smoke\n")); err != nil {
+		t.Fatalf("short text scan: %v", err)
+	}
+	// MZ sample matches PE_executable.
+	mz := append([]byte{0x4D, 0x5A, 0x90, 0x00}, bytes.Repeat([]byte{0}, 200)...)
+	matches, err := eng.ScanBytes("app.exe", mz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range matches {
+		if m.Rule == "PE_executable" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected PE_executable match, got %+v", matches)
+	}
+	// EICAR still detected by bundled rules.
+	eicar := []byte("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+	matches, err = eng.ScanBytes("eicar.txt", eicar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, m := range matches {
+		if m.Rule == "EICAR_test_file" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected EICAR match, got %+v", matches)
+	}
+}
