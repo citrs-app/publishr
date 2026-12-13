@@ -1,7 +1,7 @@
 // Package updater fetches signed rule/policy updates before a scan,
 // with fallback to the rules embedded in the binary (offline use).
 //
-// Remote layout (GitHub release assets of publisher-cli, free to host):
+// Remote layout (GitHub release assets of publishr, free to host):
 //
 //	<base>/rules-manifest.json   {"version": "...", "rules_sha256": "...",
 //	                              "policy_sha256": "...", "min_cli_version": "..."}
@@ -30,13 +30,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/citrs-app/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publishr/internal/analyzer"
 )
 
-// DefaultRulesBaseURL is the publisher-cli GitHub latest-release asset
+// DefaultRulesBaseURL is the publishr GitHub latest-release asset
 // prefix. GoReleaser uploads rules-manifest.json, malware-lite.yar, malware-full.yar, and
 // store_policy.json with every release.
-const DefaultRulesBaseURL = "https://github.com/citrs-app/publisher-cli/releases/latest/download"
+const DefaultRulesBaseURL = "https://github.com/citrs-app/publishr/releases/latest/download"
 
 // Manifest is the remote rules manifest.
 type Manifest struct {
@@ -47,7 +47,7 @@ type Manifest struct {
 	MinCLIVersion   string `json:"min_cli_version,omitempty"`
 	// SignatureB64 is the Ed25519 signature over ManifestPayload,
 	// made with the citrs release signing key (private half lives in
-	// the publisher-cli repo's Actions secrets, never in this repo).
+	// the publishr repo's Actions secrets, never in this repo).
 	SignatureB64 string `json:"signature_b64,omitempty"`
 }
 
@@ -117,7 +117,7 @@ func cacheDirFor() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "publisher-cli", "rules")
+	dir := filepath.Join(base, "publishr", "rules")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -274,7 +274,7 @@ func httpGet(client *http.Client, url string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json, text/plain")
-	req.Header.Set("User-Agent", "publisher-cli")
+	req.Header.Set("User-Agent", "publishr")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

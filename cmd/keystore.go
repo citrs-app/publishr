@@ -21,7 +21,11 @@ import (
 // fall back to the 0600 config file with a one-time stderr warning.
 // CITRS_KEYRING=off forces file storage silently (CI/tests).
 
-const keyringService = "publisher-cli"
+const keyringService = "publishr"
+
+// legacyKeyringService is the pre-rename service name; Get falls back
+// to it so existing keychain entries survive the rename.
+const legacyKeyringService = "publisher-cli"
 
 const (
 	secretAccountDeviceSign = "device_sign"
@@ -38,6 +42,12 @@ type keyringStore struct{ service string }
 
 func (s keyringStore) Get(account string) (string, error) {
 	v, err := keyring.Get(s.service, account)
+	if errors.Is(err, keyring.ErrNotFound) && s.service != legacyKeyringService {
+		if legacy, lerr := keyring.Get(legacyKeyringService, account); lerr == nil && legacy != "" {
+			return legacy, nil
+		}
+		return "", errSecretNotFound
+	}
 	if errors.Is(err, keyring.ErrNotFound) {
 		return "", errSecretNotFound
 	}
@@ -50,10 +60,13 @@ func (s keyringStore) Set(account, value string) error {
 
 func (s keyringStore) Delete(account string) error {
 	err := keyring.Delete(s.service, account)
-	if errors.Is(err, keyring.ErrNotFound) {
-		return nil
+	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return err
 	}
-	return err
+	if s.service != legacyKeyringService {
+		_ = keyring.Delete(legacyKeyringService, account)
+	}
+	return nil
 }
 
 var errSecretNotFound = errors.New("secret not found")

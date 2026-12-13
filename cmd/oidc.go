@@ -22,7 +22,7 @@ import (
 // ensureToken requests an OIDC JWT for this repo/workflow and exchanges
 // it at POST /api/desktop/auth/oidc for a short-lived publish token.
 // The store verifies the JWT against GitHub's JWKS and requires the
-// GitHub subject to be linked to a citrs account (publisher-cli
+// GitHub subject to be linked to a citrs account (publishr
 // link-github, once, while deviceSign-authenticated). No long-lived
 // secret ever sits in CI after linking.
 

@@ -165,7 +165,7 @@ func TestPublishVersionTooOldOnInit(t *testing.T) {
 		io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUpgradeRequired)
-		w.Write([]byte(`{"error":"publisher-cli too old"}`))
+		w.Write([]byte(`{"error":"publishr too old"}`))
 	}))
 	defer srv.Close()
 	c := &Client{StoreURL: srv.URL, TokenFunc: func(ctx context.Context) (string, error) { return "tok", nil }}

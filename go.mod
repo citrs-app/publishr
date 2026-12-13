@@ -1,4 +1,4 @@
-module github.com/citrs-app/publisher-cli
+module github.com/citrs-app/publishr
 
 go 1.27.5
 

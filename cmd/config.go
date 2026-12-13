@@ -43,7 +43,16 @@ func configDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("locate config directory: %w", err)
 	}
-	dir := filepath.Join(base, "publisher-cli")
+	dir := filepath.Join(base, "publishr")
+	// One-time migration from the pre-rename publisher-cli config dir:
+	// copy config.json so deviceSign/signing key continuity survives.
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); os.IsNotExist(err) {
+		legacy := filepath.Join(base, "publisher-cli", "config.json")
+		if legacyCfg, err := os.ReadFile(legacy); err == nil {
+			_ = os.MkdirAll(dir, 0o700)
+			_ = os.WriteFile(filepath.Join(dir, "config.json"), legacyCfg, 0o600)
+		}
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create config directory: %w", err)
 	}
@@ -187,7 +196,7 @@ func ensureToken(ctx context.Context) (string, error) {
 		}
 		tok, err := refreshViaDeviceSign(ctx, store, deviceSign)
 		if err != nil {
-			return "", fmt.Errorf("refresh store token: %w (run: publisher-cli login)", err)
+			return "", fmt.Errorf("refresh store token: %w (run: publishr login)", err)
 		}
 		cfg.DeviceSign = deviceSign
 		cfg.Token = tok.AppToken
@@ -210,7 +219,7 @@ func ensureToken(ctx context.Context) (string, error) {
 	if cfg.Token != "" && cfg.TokenExpiresAt > time.Now().UnixMilli() {
 		return cfg.Token, nil
 	}
-	return "", fmt.Errorf("not logged in; run: publisher-cli login (or set CITRS_DEVICE_SIGN in CI)")
+	return "", fmt.Errorf("not logged in; run: publishr login (or set CITRS_DEVICE_SIGN in CI)")
 }
 
 // keyFingerprint returns the attestation key fingerprint (sha256 of the

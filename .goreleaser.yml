@@ -3,7 +3,7 @@
 # every artifact is a fully static binary with no runtime dependencies.
 version: 2
 
-project_name: publisher-cli
+project_name: publishr
 
 before:
   hooks:
@@ -27,7 +27,7 @@ builds:
       - goos: windows
         goarch: arm64
     ldflags:
-      - -s -w -X github.com/citrs-app/publisher-cli/cmd.Version={{.Tag}}
+      - -s -w -X github.com/citrs-app/publishr/cmd.Version={{.Tag}}
 
 archives:
   - format: tar.gz
@@ -46,7 +46,7 @@ checksum:
 release:
   github:
     owner: citrs-app
-    name: publisher-cli
+    name: publishr
   draft: false
   prerelease: auto
   extra_files:

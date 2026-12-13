@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the CLI release version. Release builds inject it via
-// -ldflags "-X github.com/citrs-app/publisher-cli/cmd.Version=vX.Y.Z"
+// -ldflags "-X github.com/citrs-app/publishr/cmd.Version=vX.Y.Z"
 // (see .goreleaser.yml). The store rejects attestations from CLI versions
 // older than its published minimum.
 var Version = "dev"
@@ -104,9 +104,9 @@ func storeURL() string {
 }
 
 var rootCmd = &cobra.Command{
-	Use:   "publisher-cli",
+	Use:   "publishr",
 	Short: "Scan, attest, and publish desktop apps to the citrs store",
-	Long: `publisher-cli scans a compiled macOS, Windows, or Linux artifact locally,
+	Long: `publishr scans a compiled macOS, Windows, or Linux artifact locally,
 generates a cryptographically signed scan attestation, and uploads the
 artifact plus attestation to the citrs store.
 
@@ -173,13 +173,13 @@ func init() {
 
 var versionCmd = &cobra.Command{
 	Use:   "version",
-	Short: "Print the publisher-cli version",
+	Short: "Print the publishr version",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		if flags.JSON {
 			fmt.Fprintf(cmd.OutOrStdout(), "{\"version\":%q}\n", Version)
 			return
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), "publisher-cli "+Version)
+		fmt.Fprintln(cmd.OutOrStdout(), "publishr "+Version)
 	},
 }

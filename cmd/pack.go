@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/citrs-app/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publishr/internal/analyzer"
 	"github.com/spf13/cobra"
 )
 
@@ -385,7 +385,7 @@ directory is converted to .dmg via hdiutil when available.`,
 			return nil
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), renderOK("✓ Packed %s", out))
-		fmt.Fprintf(cmd.OutOrStdout(), "  Next: publisher-cli scan %s && publisher-cli publish %s\n", out, out)
+		fmt.Fprintf(cmd.OutOrStdout(), "  Next: publishr scan %s && publishr publish %s\n", out, out)
 		return nil
 	},
 }

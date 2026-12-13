@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/citrs-app/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publishr/internal/analyzer"
 )
 
 func TestPackDeterministicAndValid(t *testing.T) {

@@ -502,7 +502,7 @@ func scanBytesAt(fileLabel string, data []byte, policy *Policy, yara *Engine, ba
 			findings = append(findings, Finding{
 				ID: "yara-engine-error", Rule: "yara-engine-error", Severity: SevError, File: fileLabel,
 				Message:     fmt.Sprintf("YARA scan failed: %v", err),
-				Remediation: "Update publisher-cli (publisher-cli update) or re-run with --offline to use bundled rules, then scan again.",
+				Remediation: "Update publishr (publishr update) or re-run with --offline to use bundled rules, then scan again.",
 			})
 		} else {
 			for _, m := range matches {

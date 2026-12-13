@@ -45,10 +45,10 @@ const (
 const TokenHeader = "x-citrs-app-token"
 
 // ErrVersionTooOld is returned on HTTP 426 (CLI below store minimum).
-var ErrVersionTooOld = fmt.Errorf("publisher-cli version is below the store minimum; run: publisher-cli update")
+var ErrVersionTooOld = fmt.Errorf("publishr version is below the store minimum; run: publishr update")
 
 // ErrUnauthorized is returned on HTTP 401/403.
-var ErrUnauthorized = fmt.Errorf("store rejected the token (expired, revoked, or wrong scope); run: publisher-cli login")
+var ErrUnauthorized = fmt.Errorf("store rejected the token (expired, revoked, or wrong scope); run: publishr login")
 
 // Client uploads to one store origin.
 type Client struct {
@@ -102,7 +102,7 @@ type PublishResult struct {
 // with the token refreshed between attempts; never retries 4xx.
 func (c *Client) Publish(ctx context.Context, req PublishRequest) (*PublishResult, error) {
 	if c.TokenFunc == nil {
-		return nil, fmt.Errorf("uploader: no token source configured (run publisher-cli login)")
+		return nil, fmt.Errorf("uploader: no token source configured (run publishr login)")
 	}
 	if c.Timeout == 0 {
 		c.Timeout = 10 * time.Minute
@@ -191,7 +191,7 @@ func (c *Client) publishPresigned(ctx context.Context, token string, req Publish
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set(TokenHeader, token)
 	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "publisher-cli")
+	httpReq.Header.Set("User-Agent", "publishr")
 
 	resp, err := c.httpClient().Do(httpReq)
 	if err != nil {
@@ -262,7 +262,7 @@ func (c *Client) publishPresigned(ctx context.Context, token string, req Publish
 	commitReq.Header.Set("Content-Type", "application/json")
 	commitReq.Header.Set(TokenHeader, token)
 	commitReq.Header.Set("Accept", "application/json")
-	commitReq.Header.Set("User-Agent", "publisher-cli")
+	commitReq.Header.Set("User-Agent", "publishr")
 	commitResp, err := c.httpClient().Do(commitReq)
 	if err != nil {
 		return nil, true, true, fmt.Errorf("POST %s: %w", CommitPath, err)
@@ -376,7 +376,7 @@ func (c *Client) publishLegacy(ctx context.Context, token string, req PublishReq
 	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
 	httpReq.Header.Set(TokenHeader, token)
 	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "publisher-cli")
+	httpReq.Header.Set("User-Agent", "publishr")
 
 	resp, err := c.httpClient().Do(httpReq)
 	if err != nil {

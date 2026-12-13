@@ -75,7 +75,7 @@ workflow can reuse read-side, or a second write-scoped token).
 
 ## OIDC pinning fix
 
-Today `verifyGitHubIdToken` pins `repository === citrs-app/publisher-cli`,
+Today `verifyGitHubIdToken` pins `repository === citrs-app/publishr`,
 which locks out every third-party developer's own repo. Fix:
 
 1. Verify signature/iss/aud/exp without repo pin.
@@ -92,7 +92,7 @@ Unpack before scanning, caps enforced (`timeout`, tmpfs size watch,
 file-count cap): `7z` (p7zip), `bsdtar` (libarchive), `dmg2img`,
 `rpm2cpio`, `xar` when available — best-effort per tool, logged.
 Recursive depth ≤3. Then: YARA-X full + classic YARA lite +
-publisher-cli scan over the extracted tree; `osslsigncode verify`
+publishr scan over the extracted tree; `osslsigncode verify`
 (apt) for PE; `rcodesign verify` (pinned GitHub release, sha256)
 for Mach-O/DMG where installable, else signature-presence fallback
 logged in detail. Scanner also validates `.citrs` package structure

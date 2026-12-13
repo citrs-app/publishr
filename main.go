@@ -1,4 +1,4 @@
-// Command publisher-cli is the citrs developer publishing CLI.
+// Command publishr is the citrs developer publishing CLI.
 //
 // It scans a compiled desktop artifact locally (macOS, Windows, Linux),
 // generates a cryptographically signed scan attestation, and uploads the
@@ -10,7 +10,7 @@ import (
 	"embed"
 	"os"
 
-	"github.com/citrs-app/publisher-cli/cmd"
+	"github.com/citrs-app/publishr/cmd"
 )
 
 // bundledRules embeds the starter YARA rules and store policy so the

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/citrs-app/publisher-cli/internal/analyzer"
-	"github.com/citrs-app/publisher-cli/internal/uploader"
+	"github.com/citrs-app/publishr/internal/analyzer"
+	"github.com/citrs-app/publishr/internal/uploader"
 	"github.com/spf13/cobra"
 )
 
@@ -52,7 +52,7 @@ publish a .citrs built by citrs lab's app pipeline.`,
 		// HTTP 413). `scan` has no such cap. Direct-to-R2 streamed
 		// uploads will lift this when the store ships them.
 		if st, err := os.Stat(artifact); err == nil && st.Size() > publishMaxBytes {
-			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publisher-cli scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
+			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publishr scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
 		}
 
 		// Publish accepts only .citrs packages (the store's ingestion
@@ -180,7 +180,7 @@ func init() {
 
 // enforceCitrs rejects anything that is not a .citrs archive (zip with
 // a root citrs.json) before publish scans or uploads. Raw payloads
-// must go through `publisher-cli pack` first — the store only ingests
+// must go through `publishr pack` first — the store only ingests
 // .citrs packages, and opaque containers cannot be inspected deeply.
 func enforceCitrs(path string) error {
 	st, err := os.Stat(path)
@@ -193,9 +193,9 @@ func enforceCitrs(path string) error {
 		".exe": "windows", ".msi": "windows", ".msix": "windows",
 		".appimage": "linux", ".deb": "linux", ".rpm": "linux", ".sh": "linux",
 	}[ext]
-	packHint := "publisher-cli pack --name \"My App\" --platform <macos|windows|linux>=<payload>"
+	packHint := "publishr pack --name \"My App\" --platform <macos|windows|linux>=<payload>"
 	if platformHint != "" {
-		packHint = fmt.Sprintf("publisher-cli pack --name \"My App\" --platform %s=%s", platformHint, path)
+		packHint = fmt.Sprintf("publishr pack --name \"My App\" --platform %s=%s", platformHint, path)
 	}
 	if st.IsDir() {
 		return fmt.Errorf("publish requires a .citrs package; %s is a directory. Package it first:\n  %s", path, packHint)

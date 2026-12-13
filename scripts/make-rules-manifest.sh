@@ -1,6 +1,6 @@
 #!/bin/sh
 # Generates ./rules-manifest.json pinning the bundled rules/policy
-# by SHA-256. Uploaded with each GitHub release; publisher-cli's
+# by SHA-256. Uploaded with each GitHub release; publishr's
 # updater verifies fetched rules against these hashes before use.
 # Written to the repo root (NOT dist/): GoReleaser v2 runs before
 # hooks after --clean and then rejects a non-empty dist dir.

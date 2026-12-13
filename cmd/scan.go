@@ -55,7 +55,7 @@ under --strict). Nothing is uploaded and no source code is read.`,
 			fmt.Fprintf(cmd.OutOrStdout(), "Scanned:   %d files · rules %s (%s)\n", report.FilesScanned, report.Ruleset.Version, report.Ruleset.Source)
 			fmt.Fprintf(cmd.OutOrStdout(), "Attestation: %s (risk %d, verdict %s)\n", scanOut, report.RiskScore, report.Verdict)
 			if errs == 0 && warns == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), renderOK("✓ Scan passed. Ready to publish: publisher-cli publish %s", args[0]))
+				fmt.Fprintln(cmd.OutOrStdout(), renderOK("✓ Scan passed. Ready to publish: publishr publish %s", args[0]))
 			} else if failed {
 				fmt.Fprintln(cmd.OutOrStdout(), renderErr("✗ Scan failed with %d error(s), %d warning(s). Fix the items above, then re-run.", errs, warns))
 			} else {

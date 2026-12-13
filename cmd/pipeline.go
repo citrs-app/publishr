@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/citrs-app/publisher-cli/internal/analyzer"
-	"github.com/citrs-app/publisher-cli/internal/attestation"
-	"github.com/citrs-app/publisher-cli/internal/updater"
+	"github.com/citrs-app/publishr/internal/analyzer"
+	"github.com/citrs-app/publishr/internal/attestation"
+	"github.com/citrs-app/publishr/internal/updater"
 )
 
 // exitError signals "findings already printed; exit 1 without extra noise".
@@ -72,8 +72,8 @@ func runScanPipeline(artifactPath, formatOverride, outPath string, publishMode b
 	if ephemeral {
 		report.Findings = append(report.Findings, analyzer.Finding{
 			ID: "ephemeral-signer", Rule: "attestation", Severity: analyzer.SevInfo,
-			Message:     "Attestation signed with an ephemeral key (not logged in). Run 'publisher-cli login' so publish attestations bind to your account.",
-			Remediation: "Run publisher-cli login, then re-scan before publishing.",
+			Message:     "Attestation signed with an ephemeral key (not logged in). Run 'publishr login' so publish attestations bind to your account.",
+			Remediation: "Run publishr login, then re-scan before publishing.",
 		})
 		// Re-sign after appending so the signature covers final findings;
 		// verdict/risk recomputed from the full set.

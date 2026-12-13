@@ -1,6 +1,6 @@
 // Command signmanifest signs ./rules-manifest.json (or $MANIFEST_PATH) with the citrs
 // release Ed25519 key (env PUBLISHER_RULES_SIGNING_KEY, base64 seed;
-// CI secret in citrs-app/publisher-cli). Run by
+// CI secret in citrs-app/publishr). Run by
 // scripts/make-rules-manifest.sh during GoReleaser releases. Without
 // the env var it exits 0 and leaves the manifest unsigned (local dev;
 // the CLI refuses unsigned manifests unless
@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/citrs-app/publisher-cli/internal/updater"
+	"github.com/citrs-app/publishr/internal/updater"
 )
 
 func main() {

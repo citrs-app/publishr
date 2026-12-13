@@ -52,9 +52,9 @@ var loginCmd = &cobra.Command{
 	Long: `Opens the citrs store sign-in page, completes the loopback PKCE
 handoff the citrs desktop app uses (POST /api/auth/open-app/sign-in),
 and stores the resulting device credential + signing key in your
-publisher-cli config (mode 0600, never printed).
+publishr config (mode 0600, never printed).
 
-CI: set CITRS_DEVICE_SIGN from a one-time 'publisher-cli login' on your
+CI: set CITRS_DEVICE_SIGN from a one-time 'publishr login' on your
 machine; the CLI exchanges it for a 2-hour write token per run.`,
 	Args: cobra.NoArgs,
 	RunE: runLogin,
@@ -136,9 +136,9 @@ func printLoginOK(out io.Writer, cfg *storedConfig) {
 		return
 	}
 	if cfg.Username != "" {
-		fmt.Fprintln(out, renderOK("✓ Logged in to %s as %s. Device credential stored in publisher-cli config (0600).", storeURL(), cfg.Username))
+		fmt.Fprintln(out, renderOK("✓ Logged in to %s as %s. Device credential stored in publishr config (0600).", storeURL(), cfg.Username))
 	} else {
-		fmt.Fprintln(out, renderOK("✓ Logged in to %s. Device credential stored in publisher-cli config (0600).", storeURL()))
+		fmt.Fprintln(out, renderOK("✓ Logged in to %s. Device credential stored in publishr config (0600).", storeURL()))
 	}
 	if fp != "" {
 		fmt.Fprintf(out, "  Attestation signing key fingerprint: %s (the store binds this key to your account on first publish)\n", fp)
@@ -193,7 +193,7 @@ func browserPKCEFlow(ctx context.Context) (string, string, error) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, "<!doctype html><title>publisher-cli</title><p>Signed in. You can close this tab and return to the terminal.</p>")
+		fmt.Fprint(w, "<!doctype html><title>publishr</title><p>Signed in. You can close this tab and return to the terminal.</p>")
 		codeCh <- code
 	})
 	srv := &http.Server{Handler: mux, ReadTimeout: 10 * time.Second}
@@ -209,7 +209,7 @@ func browserPKCEFlow(ctx context.Context) (string, string, error) {
 	case err := <-errCh:
 		return "", "", err
 	case <-time.After(5 * time.Minute):
-		return "", "", fmt.Errorf("timed out waiting for browser sign-in; re-run 'publisher-cli login'")
+		return "", "", fmt.Errorf("timed out waiting for browser sign-in; re-run 'publishr login'")
 	case <-ctx.Done():
 		return "", "", ctx.Err()
 	}

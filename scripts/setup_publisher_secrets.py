@@ -6,13 +6,13 @@ via API with the existing tokens, then wires everything:
 
 1. GitHub fine-grained PAT (create in browser first: Settings >
    Developer settings > Fine-grained tokens, repo
-   citrs-app/publisher-cli, Actions: Read and write)
+   citrs-app/publishr, Actions: Read and write)
    -> Worker secret GH_SCAN_DISPATCH_TOKEN (citrs Worker)
 2. R2 S3 credentials for bucket citrs-software, Object Read only
    (Cloudflare dashboard > R2 > Manage API tokens; the API token in
    citrs/.env.local cannot mint R2 tokens — routes return 404)
    -> repo secrets R2_ACCOUNT_ID / R2_ACCESS_KEY_ID /
-      R2_SECRET_ACCESS_KEY on citrs-app/publisher-cli
+      R2_SECRET_ACCESS_KEY on citrs-app/publishr
 3. PUBLISHER_SCAN_MODE audit -> quarantine in citrs/wrangler.toml
    (takes effect on next Worker deploy; do not deploy before this
    script has run, or pending scans block downloads forever)
@@ -90,7 +90,7 @@ def gh_secret(name: str, value: str) -> bool:
         text=True,
     ).stdout.strip()
     r = subprocess.run(
-        ["gh", "secret", "set", name, "--repo", "citrs-app/publisher-cli"],
+        ["gh", "secret", "set", name, "--repo", "citrs-app/publishr"],
         input=value,
         capture_output=True,
         text=True,
@@ -112,7 +112,7 @@ def main() -> int:
         return 1
 
     dispatch = prompt_hidden(
-        "GitHub dispatch PAT (Actions Read+Write on citrs-app/publisher-cli)",
+        "GitHub dispatch PAT (Actions Read+Write on citrs-app/publishr)",
         "PSET_DISPATCH_TOKEN",
     )
     r2_key_id = prompt_hidden(
@@ -141,7 +141,7 @@ def main() -> int:
         print("wrangler.toml: scan mode already non-audit; left unchanged")
 
     print("Done. Remaining: deploy the citrs Worker (code + quarantine var),")
-    print("then publish once and watch: gh run list --repo citrs-app/publisher-cli")
+    print("then publish once and watch: gh run list --repo citrs-app/publishr")
     return 0 if ok else 1
 
 

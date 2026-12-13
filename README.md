@@ -1,4 +1,4 @@
-# publisher-cli
+# publishr
 
 The citrs developer publishing CLI. It scans a compiled **desktop** artifact (macOS, Windows, Linux) locally, generates a cryptographically signed **scan attestation**, and uploads the artifact + attestation to the citrs store (`POST /api/desktop/publish` on `https://sparkua.me`).
 
@@ -10,15 +10,15 @@ Any of:
 
 ```sh
 # From source (Go 1.23+):
-go install github.com/citrs-app/publisher-cli@latest
+go install github.com/citrs-app/publishr@latest
 
 # Or download a release binary for your OS from GitHub Releases
-# (publisher-cli_<version>_<os>_<arch>.tar.gz / .zip), verify it
-# against checksums.txt, and put `publisher-cli` on your PATH.
+# (publishr_<version>_<os>_<arch>.tar.gz / .zip), verify it
+# against checksums.txt, and put `publishr` on your PATH.
 
 # Or build from a checkout:
-git clone https://github.com/citrs-app/publisher-cli.git
-cd publisher-cli && go build -o publisher-cli .
+git clone https://github.com/citrs-app/publishr.git
+cd publishr && go build -o publishr .
 ```
 
 Inside the citrs lab desktop app, the Lab tab installs the CLI for you (staged with the app build — see [Lab integration](#lab-integration)). Standalone terminal use works identically.
@@ -28,22 +28,22 @@ The binary is a single static Go program (`CGO_ENABLED=0`): no Python/Java, no n
 ## Quick start
 
 ```sh
-publisher-cli login                      # browser sign-in (Clerk), one time
-publisher-cli scan ./my-app.citrs        # local pre-flight only
-publisher-cli publish ./my-app.citrs     # scan -> attest -> sign -> upload
-publisher-cli publish --dry-run ./my-app.citrs
+publishr login                      # browser sign-in (Clerk), one time
+publishr scan ./my-app.citrs        # local pre-flight only
+publishr publish ./my-app.citrs     # scan -> attest -> sign -> upload
+publishr publish --dry-run ./my-app.citrs
 ```
 
 `publish` creates a new store app by default (`--name`, `--slug`, `--category-id` as needed) and updates an existing one with `--project-id <id>`.
 
 ## Login & CI
 
-`login` runs the same loopback PKCE handoff the citrs desktop app uses: it opens `https://sparkua.me/auth/citrs-lab`, you sign in with your citrs (Clerk) account, and the CLI stores a per-device credential in `~/.config/publisher-cli/config.json` (mode `0600`, alongside your attestation signing key). Per run it exchanges that credential for a 2-hour write-scoped token automatically.
+`login` runs the same loopback PKCE handoff the citrs desktop app uses: it opens `https://sparkua.me/auth/citrs-lab`, you sign in with your citrs (Clerk) account, and the CLI stores a per-device credential in `~/.config/publishr/config.json` (mode `0600`, alongside your attestation signing key). Per run it exchanges that credential for a 2-hour write-scoped token automatically.
 
-For CI/CD, capture the device credential once (`publisher-cli login` on your machine, then copy `device_sign` from the config) and set it in your CI secrets:
+For CI/CD, capture the device credential once (`publishr login` on your machine, then copy `device_sign` from the config) and set it in your CI secrets:
 
 ```sh
-CITRS_DEVICE_SIGN=... publisher-cli publish --yes ./my-app.citrs
+CITRS_DEVICE_SIGN=... publishr publish --yes ./my-app.citrs
 ```
 
 Use `--json` for machine-readable output and `--yes` to skip the confirmation prompt in automation. Never commit the config file or credential.
@@ -51,7 +51,7 @@ Use `--json` for machine-readable output and `--yes` to skip the confirmation pr
 ## Scan
 
 ```sh
-publisher-cli scan [--strict] [--json] [--offline] [--format <fmt>] [--out scan-attestation.json] <artifact>
+publishr scan [--strict] [--json] [--offline] [--format <fmt>] [--out scan-attestation.json] <artifact>
 ```
 
 Checks, in order: archive safety (zip-slip, decompression bombs, special files), format parsing, `citrs.json` manifest + payload size/SHA-256 verification, macOS `Info.plist`/entitlements policy, Debian maintainer-script dangers, code-signature presence (Mach-O `LC_CODE_SIGNATURE`, PE Authenticode table), YARA malware rules, and hardcoded-secret / cleartext-endpoint / high-entropy detection. Every finding prints a concrete fix. Exit code is non-zero on errors (and on warnings with `--strict`).
@@ -80,7 +80,7 @@ Rules auto-update from the latest GitHub release (`rules-manifest.json` + SHA-25
 ## Pack
 
 ```sh
-publisher-cli pack --name "My App" [--slug my-app] [--version 1.2.3]
+publishr pack --name "My App" [--slug my-app] [--version 1.2.3]
   [--platform macos=./MyApp.dmg] [--platform windows=./setup.exe]
   [--platform linux=./my-app.AppImage] [-o my-app.citrs] <payload>...
 ```
@@ -94,7 +94,7 @@ Files larger than 256 MiB are scanned through a streaming window scanner (4 MiB 
 ## Publish
 
 ```sh
-publisher-cli publish [--dry-run] [--strict] [--json] [--offline] [--yes]
+publishr publish [--dry-run] [--strict] [--json] [--offline] [--yes]
   [--project-id <id> | --name <n> --slug <s> --category-id <c>]
   [--out scan-attestation.json] <artifact.citrs>
 ```
@@ -112,15 +112,15 @@ The scanner runs on your machine, so the store assumes it can be bypassed. Concr
 - Secrets found by the scanner are **redacted** in all output (detector type + 4-char prefix only) and never uploaded beyond the artifact itself, which you chose to publish.
 - The server is the authority. Treat a passing local scan as evidence, not a guarantee of acceptance: the store may still reject for policy reasons it reports in the upload response.
 
-Signing keys live in your OS keychain (macOS Keychain / Windows Credential Manager / Linux Secret Service via go-keyring, pure Go) when available, falling back to the 0600 `publisher-cli` config file with a warning on headless systems (`CITRS_KEYRING=off` forces file storage, e.g. CI). `publisher-cli logout` revokes the device credential server-side and deletes local secrets.
+Signing keys live in your OS keychain (macOS Keychain / Windows Credential Manager / Linux Secret Service via go-keyring, pure Go) when available, falling back to the 0600 `publishr` config file with a warning on headless systems (`CITRS_KEYRING=off` forces file storage, e.g. CI). `publishr logout` revokes the device credential server-side and deletes local secrets.
 
-Keyless CI: inside GitHub Actions, `ensureToken` exchanges an Actions OIDC JWT at `POST /api/desktop/auth/oidc` for a short-lived publish token (no long-lived secret in CI). The GitHub subject must be linked once while deviceSign-authenticated: `publisher-cli link-github` (run in Actions). The store verifies the JWT against GitHub's JWKS, pins repository `citrs-app/publisher-cli`, and mints only for the linked account.
+Keyless CI: inside GitHub Actions, `ensureToken` exchanges an Actions OIDC JWT at `POST /api/desktop/auth/oidc` for a short-lived publish token (no long-lived secret in CI). The GitHub subject must be linked once while deviceSign-authenticated: `publishr link-github` (run in Actions). The store verifies the JWT against GitHub's JWKS, pins repository `citrs-app/publishr`, and mints only for the linked account.
 
 Presigned quarantine uploads (v0.3.0+): `publish` uses init -> direct-to-R2 PUT (checksum-bound, streamed, no Worker buffering) -> commit. Nothing is live until the four-engine server rescan passes; `warn` verdicts wait for admin approval. The legacy multipart path remains as fallback for older servers.
 
 ## Lab integration
 
-citrs lab ships `publisher-cli` staged next to its other helper binaries (`cloudflared`, Cua driver) via `scripts/lib/publisherCli.ts` in the citrsApp repo, and `packages/shared/src/publisherCli.ts` resolves it (env override `CITRS_LAB_PUBLISHER_CLI_PATH`, else the staged resource). The Lab tab's install action runs it for sign-in/scan/publish handoff.
+citrs lab ships `publishr` staged next to its other helper binaries (`cloudflared`, Cua driver) via `scripts/lib/publisherCli.ts` in the citrsApp repo, and `packages/shared/src/publisherCli.ts` resolves it (env override `CITRS_LAB_PUBLISHER_CLI_PATH`, else the staged resource). The Lab tab's install action runs it for sign-in/scan/publish handoff.
 
 ## Development
 
@@ -158,7 +158,7 @@ scripts/        release manifest generator
 
 | Symptom | Fix |
 | --- | --- |
-| `store rejected the token` | `publisher-cli login` again (tokens last 2h; device credential slides 10 days) |
+| `store rejected the token` | `publishr login` again (tokens last 2h; device credential slides 10 days) |
 | HTTP 426 version too old | Update: download the latest release binary (store enforces `min_cli_version`) |
 | `Attestation signature is invalid` | Package changed after scanning — re-run `publish` (it re-scans) |
 | Rule update fell back to bundled | Check network / `CITRS_RULES_URL`; scans still run and the attestation records which ruleset ran |

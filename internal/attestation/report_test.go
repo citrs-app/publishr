@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/citrs-app/publisher-cli/internal/analyzer"
+	"github.com/citrs-app/publishr/internal/analyzer"
 )
 
 func sampleReport(t *testing.T, findings []analyzer.Finding) (Report, ed25519.PrivateKey) {
