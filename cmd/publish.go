@@ -141,6 +141,7 @@ publish a .citrs built by citrs lab's app pipeline.`,
 				"uploaded": true, "project_id": result.Project.ID, "slug": result.Project.Slug,
 				"url": result.URL, "artifact_sha256": report.Artifact.SHA256,
 				"attestation_sha256": result.AttestationSHA, "verdict": report.Verdict,
+				"scan_id": result.ScanID, "scan_status": result.ScanStatus,
 			})
 			fmt.Fprintln(out, string(data))
 			return nil
