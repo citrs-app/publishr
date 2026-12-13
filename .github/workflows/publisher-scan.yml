@@ -1,10 +1,15 @@
 name: publisher-scan
 
 # Asynchronous server-side rescan for every publisher-cli upload.
-# Triggered by the store Worker (POST /api/desktop/publish/commit or
-# the legacy publish route) via repository_dispatch
-# {event_type: publisher-scan, client_payload:
-# {scan_id, project_id, artifact_sha256, r2_key}}.
+# Triggered two ways for the same scan pipeline:
+#   1. Fast path: store Worker repository_dispatch at commit time
+#      {event_type: publisher-scan, client_payload:
+#      {scan_id, project_id, artifact_sha256, r2_key}} (needs a
+#      GitHub credential on the Worker; best-effort).
+#   2. Sweeper: schedule every 5 minutes polls the store's
+#      admin-key-authenticated pending-scans endpoint — no GitHub
+#      credential required, works even if dispatch auth is broken.
+# Workflow dispatch with a scan_id filters the poll to that scan.
 #
 # Pipeline: deep-unpack the .citrs payloads (7z/bsdtar/dmg2img/
 # rpm2cpio/ar, capped), then four independent engines over the outer
@@ -34,16 +39,77 @@ on:
   workflow_dispatch:
     inputs:
       scan_id:
-        description: "Scan ID to report against (manual runs only)"
-        required: true
+        description: "Only scan this ID (empty = poll pending scans)"
+        required: false
+  schedule:
+    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scans: ${{ steps.make.outputs.scans }}
+      count: ${{ steps.make.outputs.count }}
+    steps:
+      - name: Build scan list
+        id: make
+        env:
+          ADMIN_KEY: ${{ secrets.PUBLISHER_ADMIN_API_KEY }}
+          API_BASE: ${{ vars.PUBLISHER_API_BASE || 'https://sparkua.me' }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SCAN_ID: ${{ github.event.client_payload.scan_id }}
+          DISPATCH_PROJECT_ID: ${{ github.event.client_payload.project_id }}
+          DISPATCH_SHA: ${{ github.event.client_payload.artifact_sha256 }}
+          DISPATCH_R2_KEY: ${{ github.event.client_payload.r2_key }}
+          INPUT_SCAN_ID: ${{ inputs.scan_id }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, urllib.request
+
+          scans = []
+          if os.environ.get("EVENT_NAME") == "repository_dispatch" and os.environ.get("DISPATCH_SCAN_ID"):
+              scans = [{
+                  "scan_id": os.environ["DISPATCH_SCAN_ID"],
+                  "project_id": os.environ.get("DISPATCH_PROJECT_ID", ""),
+                  "artifact_sha256": os.environ.get("DISPATCH_SHA", ""),
+                  "r2_key": os.environ.get("DISPATCH_R2_KEY", ""),
+              }]
+          else:
+              req = urllib.request.Request(
+                  os.environ["API_BASE"] + "/api/admin/publisher/pending-scans",
+                  headers={
+                      "Authorization": "Bearer " + os.environ.get("ADMIN_KEY", ""),
+                      "User-Agent": "citrs-publisher-scan/1.0",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  scans = json.load(r).get("scans", [])
+              wanted = os.environ.get("INPUT_SCAN_ID", "")
+              if wanted:
+                  scans = [s for s in scans if s.get("scan_id") == wanted]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("scans=" + json.dumps(scans) + "\n")
+              f.write(f"count={len(scans)}\n")
+          print(f"prepared {len(scans)} scan(s)")
+          PYEOF
+
   scan:
+    needs: prepare
+    if: needs.prepare.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scan: ${{ fromJSON(needs.prepare.outputs.scans) }}
+    concurrency:
+      group: publisher-scan-${{ matrix.scan.scan_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -82,7 +148,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_KEY: ${{ github.event.client_payload.r2_key }}
+          R2_KEY: ${{ matrix.scan.r2_key }}
         run: |
           test -n "$R2_KEY" || { echo "missing r2_key in dispatch payload"; exit 1; }
           # `aws` here is only the S3 client binary; the endpoint is
@@ -188,7 +254,7 @@ jobs:
         env:
           ADMIN_KEY: ${{ secrets.PUBLISHER_ADMIN_API_KEY }}
           API_BASE: ${{ vars.PUBLISHER_API_BASE || 'https://sparkua.me' }}
-          SCAN_ID: ${{ github.event.client_payload.scan_id || inputs.scan_id }}
+          SCAN_ID: ${{ matrix.scan.scan_id }}
           VERDICT: ${{ steps.scan.outputs.verdict }}
         run: |
           test -n "$SCAN_ID" || { echo "missing scan_id"; exit 1; }
