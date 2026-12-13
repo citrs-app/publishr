@@ -77,6 +77,20 @@ The bundled pure-Go engine covers the subset used by `rules/malware-lite.yar`: `
 
 Rules auto-update from the latest GitHub release (`rules-manifest.json` + SHA-256 verification, cached under your user cache dir) unless `--offline` is passed, in which case the rules embedded in the binary are used. Override the source with `CITRS_RULES_URL`.
 
+## Pack
+
+```sh
+publisher-cli pack --name "My App" [--slug my-app] [--version 1.2.3]
+  [--platform macos=./MyApp.dmg] [--platform windows=./setup.exe]
+  [--platform linux=./my-app.AppImage] [-o my-app.citrs] <payload>...
+```
+
+Builds a deterministic STORE-only `.citrs` zip: `citrs.json` (per-payload size + SHA-256 computed from the actual bytes) plus payloads under `payload/<platform>/`. Platform is inferred from extension (.dmg/.pkg → macos, .exe/.msi → windows, .AppImage/.deb/.rpm/.sh → linux) or set explicitly with `--platform <os>=<path>`. A macOS `.app` directory is converted to `.dmg` via `hdiutil` when available.
+
+`publish` accepts **only** `.citrs` archives and rejects raw/opaque payloads (`.dmg`, `.pkg`, `.msi`, `.rpm`, bare binaries) immediately with the pack command to run. `scan` still accepts raw formats for pre-flight feedback, where opaque containers are reported informationally; under publish they are errors.
+
+Files larger than 256 MiB are scanned through a streaming window scanner (4 MiB windows, 64 KiB overlap, constant memory) instead of being truncated, so multi-gigabyte payloads are fully covered for patterns up to the overlap size.
+
 ## Publish
 
 ```sh
@@ -98,7 +112,11 @@ The scanner runs on your machine, so the store assumes it can be bypassed. Concr
 - Secrets found by the scanner are **redacted** in all output (detector type + 4-char prefix only) and never uploaded beyond the artifact itself, which you chose to publish.
 - The server is the authority. Treat a passing local scan as evidence, not a guarantee of acceptance: the store may still reject for policy reasons it reports in the upload response.
 
-Signing keys live in your `publisher-cli` config (`0600`). `publisher-cli logout` revokes the device credential server-side and deletes the local config.
+Signing keys live in your OS keychain (macOS Keychain / Windows Credential Manager / Linux Secret Service via go-keyring, pure Go) when available, falling back to the 0600 `publisher-cli` config file with a warning on headless systems (`CITRS_KEYRING=off` forces file storage, e.g. CI). `publisher-cli logout` revokes the device credential server-side and deletes local secrets.
+
+Keyless CI: inside GitHub Actions, `ensureToken` exchanges an Actions OIDC JWT at `POST /api/desktop/auth/oidc` for a short-lived publish token (no long-lived secret in CI). The GitHub subject must be linked once while deviceSign-authenticated: `publisher-cli link-github` (run in Actions). The store verifies the JWT against GitHub's JWKS, pins repository `citrs-app/publisher-cli`, and mints only for the linked account.
+
+Deferred by design: presigned direct-to-R2 uploads. The server validator still reads every package byte to verify inner hashes, so presigning alone would not lift the 256 MiB publish cap safely; it ships when streamed server-side validation does.
 
 ## Lab integration
 

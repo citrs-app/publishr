@@ -5,13 +5,13 @@ name: publisher-scan
 # repository_dispatch {event_type: publisher-scan, client_payload:
 # {scan_id, project_id, artifact_sha256, r2_key}}.
 #
-# Three independent engines run over the stored package:
+# Four independent engines run over the stored package:
 #   1. publisher-cli itself (pure-Go YARA subset + secret/policy scan)
 #   2. classic YARA (apt) with rules/malware-lite.yar
 #   3. YARA-X yr (pinned v1.25.0, sha256-verified) with rules/malware-full.yar
-#   3. ClamAV (apt, signature AV database via freshclam; an unavailable
+#   4. ClamAV (apt, signature AV database via freshclam; an unavailable
 #      database degrades to "unavailable" in the detail and does not
-#      change the verdict — the other two engines still gate)
+#      change the verdict — the other engines still gate)
 # Any engine hitting fails the scan; the verdict is posted
 # to the store admin endpoint, which flips projects.publisher_scan_status
 # (failed also demotes the project to tester access).
