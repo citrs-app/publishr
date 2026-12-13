@@ -1,0 +1,127 @@
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/zalando/go-keyring"
+)
+
+// OS keychain storage for the two long-lived secrets (deviceSign +
+// Ed25519 seed). Backend: zalando/go-keyring (pure Go, CGO_ENABLED=0
+// builds verified on darwin/linux/windows): macOS Keychain, Windows
+// Credential Manager, Linux Secret Service (D-Bus).
+//
+// Behavior: keyring-first. loadConfig hydrates secret fields from the
+// keyring when present; saveConfig moves secrets into the keyring and
+// blanks them from config.json when the keyring write succeeds. On any
+// keyring failure (headless Linux without D-Bus, CI sandboxes) secrets
+// fall back to the 0600 config file with a one-time stderr warning.
+// CITRS_KEYRING=off forces file storage silently (CI/tests).
+
+const keyringService = "publisher-cli"
+
+const (
+	secretAccountDeviceSign = "device_sign"
+	secretAccountSignKey    = "signing_key_seed"
+)
+
+type secretStore interface {
+	Get(account string) (string, error)
+	Set(account, value string) error
+	Delete(account string) error
+}
+
+type keyringStore struct{ service string }
+
+func (s keyringStore) Get(account string) (string, error) {
+	v, err := keyring.Get(s.service, account)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", errSecretNotFound
+	}
+	return v, err
+}
+
+func (s keyringStore) Set(account, value string) error {
+	return keyring.Set(s.service, account, value)
+}
+
+func (s keyringStore) Delete(account string) error {
+	err := keyring.Delete(s.service, account)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+var errSecretNotFound = errors.New("secret not found")
+
+// failingStore always errors, forcing file fallback.
+type failingStore struct{ reason string }
+
+func (s failingStore) Get(account string) (string, error) { return "", errSecretNotFound }
+func (s failingStore) Set(account, value string) error    { return fmt.Errorf("%s", s.reason) }
+func (s failingStore) Delete(account string) error        { return nil }
+
+func defaultSecretStore() secretStore {
+	if os.Getenv("CITRS_KEYRING") == "off" {
+		return failingStore{reason: "keyring disabled via CITRS_KEYRING=off"}
+	}
+	return keyringStore{service: keyringService}
+}
+
+var warnKeyringOnce sync.Once
+
+func warnKeyringFallback(err error) {
+	if os.Getenv("CITRS_KEYRING") == "off" {
+		return
+	}
+	warnKeyringOnce.Do(func() {
+		fmt.Fprintf(os.Stderr, "warning: OS keychain unavailable (%v); secrets stored in config file (0600). On Linux this usually means no Secret Service (gnome-keyring/kwallet) session.\n", err)
+	})
+}
+
+// hydrateSecrets fills secret fields from the store when present
+// (keyring wins over file values).
+func hydrateSecrets(cfg *storedConfig, store secretStore) {
+	if v, err := store.Get(secretAccountDeviceSign); err == nil && v != "" {
+		cfg.DeviceSign = v
+	}
+	if v, err := store.Get(secretAccountSignKey); err == nil && v != "" {
+		cfg.SignKeyB64 = v
+	}
+}
+
+// persistSecrets writes present secrets to the store. On full success
+// it blanks the file-visible fields on cfg (callers marshal cfg to
+// disk afterwards) and returns true. On any failure it leaves cfg
+// untouched (file fallback) and returns false.
+func persistSecrets(cfg *storedConfig, store secretStore) bool {
+	wrote := false
+	if cfg.DeviceSign != "" {
+		if err := store.Set(secretAccountDeviceSign, cfg.DeviceSign); err != nil {
+			warnKeyringFallback(err)
+			return false
+		}
+		wrote = true
+	}
+	if cfg.SignKeyB64 != "" {
+		if err := store.Set(secretAccountSignKey, cfg.SignKeyB64); err != nil {
+			warnKeyringFallback(err)
+			return false
+		}
+		wrote = true
+	}
+	if wrote {
+		cfg.DeviceSign = ""
+		cfg.SignKeyB64 = ""
+	}
+	return true
+}
+
+func deleteStoredSecrets(store secretStore) {
+	_ = store.Delete(secretAccountDeviceSign)
+	_ = store.Delete(secretAccountSignKey)
+}

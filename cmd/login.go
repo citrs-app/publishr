@@ -232,6 +232,7 @@ var logoutCmd = &cobra.Command{
 				}
 			}
 		}
+		deleteStoredSecrets(defaultSecretStore())
 		dir, err := configDir()
 		if err != nil {
 			return err

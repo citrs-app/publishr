@@ -66,6 +66,7 @@ func loadConfig() (*storedConfig, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	hydrateSecrets(&cfg, defaultSecretStore())
 	return &cfg, nil
 }
 
@@ -74,7 +75,12 @@ func saveConfig(cfg *storedConfig) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	// Move secrets to the OS keychain when available; the copy written
+	// to disk then has blank secret fields. On failure the caller's
+	// cfg keeps its secrets and they land in the 0600 file (warned).
+	toSave := *cfg
+	persistSecrets(&toSave, defaultSecretStore())
+	data, err := json.MarshalIndent(&toSave, "", "  ")
 	if err != nil {
 		return err
 	}
