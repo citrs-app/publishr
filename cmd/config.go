@@ -231,6 +231,12 @@ func ensureToken(ctx context.Context) (string, error) {
 			}
 			lastErr = err
 		}
+		// Every stored sign was rejected: clear them locally so the
+		// next login starts clean instead of retrying dead values.
+		_ = defaultSecretStore().Delete(secretAccountDeviceSign)
+		cfg.DeviceSign = ""
+		cfg.keyringDeviceSign = ""
+		_ = saveConfig(cfg)
 		return "", fmt.Errorf("refresh store token: %w (run: publishr login)", lastErr)
 	}
 	if flags.Token != "" {

@@ -6,11 +6,15 @@ import (
 )
 
 type fakeStore struct {
-	m    map[string]string
-	fail bool
+	m               map[string]string
+	fail            bool
+	corruptReadback bool
 }
 
 func (f *fakeStore) Get(account string) (string, error) {
+	if f.corruptReadback {
+		return "corrupted-value", nil
+	}
 	if v, ok := f.m[account]; ok {
 		return v, nil
 	}
@@ -90,5 +94,19 @@ func TestDeleteStoredSecrets(t *testing.T) {
 	deleteStoredSecrets(store)
 	if len(store.m) != 0 {
 		t.Fatalf("secrets not deleted: %v", store.m)
+	}
+}
+
+func TestPersistSecretsReadbackMismatchFallsBack(t *testing.T) {
+	store := &fakeStore{m: map[string]string{}, corruptReadback: true}
+	cfg := &storedConfig{DeviceSign: "devsign", SignKeyB64: "seed"}
+	if persistSecrets(cfg, store) {
+		t.Fatal("read-back mismatch must fall back to file storage")
+	}
+	if cfg.DeviceSign != "devsign" || cfg.SignKeyB64 != "seed" {
+		t.Fatalf("file values must survive mismatch: %+v", cfg)
+	}
+	if _, ok := store.m[secretAccountDeviceSign]; ok {
+		t.Fatalf("bad keyring entry must be deleted, store=%v", store.m)
 	}
 }

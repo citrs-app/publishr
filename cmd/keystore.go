@@ -55,6 +55,13 @@ func (s keyringStore) Get(account string) (string, error) {
 }
 
 func (s keyringStore) Set(account, value string) error {
+	if err := keyring.Set(s.service, account, value); err == nil {
+		return nil
+	}
+	// macOS CLI-backed Set fails with duplicate-item (-25299) when the
+	// entry already exists instead of updating it. Delete + retry once
+	// so a re-login actually replaces the stored secret.
+	_ = keyring.Delete(s.service, account)
 	return keyring.Set(s.service, account, value)
 }
 
@@ -123,16 +130,30 @@ func hydrateSecrets(cfg *storedConfig, store secretStore) {
 // untouched (file fallback) and returns false.
 func persistSecrets(cfg *storedConfig, store secretStore) bool {
 	wrote := false
-	if cfg.DeviceSign != "" {
-		if err := store.Set(secretAccountDeviceSign, cfg.DeviceSign); err != nil {
+	setVerified := func(account, value string) bool {
+		if err := store.Set(account, value); err != nil {
 			warnKeyringFallback(err)
+			return false
+		}
+		// Read back: a Set that silently kept a stale value must not
+		// blank the file copy. On mismatch, delete the bad entry so
+		// hydration cannot resurrect it later.
+		got, err := store.Get(account)
+		if err != nil || got != value {
+			_ = store.Delete(account)
+			warnKeyringFallback(fmt.Errorf("keyring read-back mismatch for %s", account))
+			return false
+		}
+		return true
+	}
+	if cfg.DeviceSign != "" {
+		if !setVerified(secretAccountDeviceSign, cfg.DeviceSign) {
 			return false
 		}
 		wrote = true
 	}
 	if cfg.SignKeyB64 != "" {
-		if err := store.Set(secretAccountSignKey, cfg.SignKeyB64); err != nil {
-			warnKeyringFallback(err)
+		if !setVerified(secretAccountSignKey, cfg.SignKeyB64) {
 			return false
 		}
 		wrote = true
