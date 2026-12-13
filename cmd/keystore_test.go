@@ -35,10 +35,22 @@ func TestHydrateSecretsFromKeyring(t *testing.T) {
 		secretAccountDeviceSign: "devsign-keyring",
 		secretAccountSignKey:    "seed-keyring",
 	}}
+	// File values win when both present (file is only written when the
+	// keyring failed at save time, so it is the newer secret); keyring
+	// values are retained as fallback candidates.
 	cfg := &storedConfig{DeviceSign: "devsign-file", SignKeyB64: "seed-file"}
 	hydrateSecrets(cfg, store)
-	if cfg.DeviceSign != "devsign-keyring" || cfg.SignKeyB64 != "seed-keyring" {
-		t.Fatalf("hydrate did not prefer keyring: %+v", cfg)
+	if cfg.DeviceSign != "devsign-file" || cfg.SignKeyB64 != "seed-file" {
+		t.Fatalf("hydrate must prefer file values: %+v", cfg)
+	}
+	if cfg.keyringDeviceSign != "devsign-keyring" || cfg.keyringSignKeyB64 != "seed-keyring" {
+		t.Fatalf("hydrate must record keyring fallback candidates: %+v", cfg)
+	}
+	// Empty file fields are filled from the keyring.
+	empty := &storedConfig{}
+	hydrateSecrets(empty, store)
+	if empty.DeviceSign != "devsign-keyring" || empty.SignKeyB64 != "seed-keyring" {
+		t.Fatalf("hydrate must fill empty fields from keyring: %+v", empty)
 	}
 }
 

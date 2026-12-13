@@ -36,6 +36,11 @@ type storedConfig struct {
 	TokenExpiresAt int64  `json:"token_expires_at_ms,omitempty"`
 	SignKeyB64     string `json:"sign_key_b64,omitempty"`
 	PublicKeyB64   string `json:"public_key_b64,omitempty"`
+
+	// Keyring values captured at load (not persisted). Used as fallback
+	// candidates when the primary secret has been superseded server-side.
+	keyringDeviceSign string `json:"-"`
+	keyringSignKeyB64 string `json:"-"`
 }
 
 func configDir() (string, error) {
@@ -185,30 +190,48 @@ func ensureToken(ctx context.Context) (string, error) {
 		}
 		// Fall through to deviceSign/cached token paths below.
 	}
-	deviceSign := os.Getenv("CITRS_DEVICE_SIGN")
-	if deviceSign == "" {
-		deviceSign = cfg.DeviceSign
+	candidates := []string{}
+	addCandidate := func(v string) {
+		if v == "" {
+			return
+		}
+		for _, c := range candidates {
+			if c == v {
+				return
+			}
+		}
+		candidates = append(candidates, v)
 	}
-	if deviceSign != "" {
+	if envSign := os.Getenv("CITRS_DEVICE_SIGN"); envSign != "" {
+		addCandidate(envSign)
+	} else {
+		addCandidate(cfg.DeviceSign)
+		addCandidate(cfg.keyringDeviceSign)
+	}
+	if len(candidates) > 0 {
 		now := time.Now().UnixMilli()
 		if cfg.Token != "" && cfg.TokenExpiresAt-now > 10*60*1000 && os.Getenv("CITRS_DEVICE_SIGN") == "" {
 			return cfg.Token, nil
 		}
-		tok, err := refreshViaDeviceSign(ctx, store, deviceSign)
-		if err != nil {
-			return "", fmt.Errorf("refresh store token: %w (run: publishr login)", err)
+		var lastErr error
+		for _, cand := range candidates {
+			tok, err := refreshViaDeviceSign(ctx, store, cand)
+			if err == nil {
+				cfg.DeviceSign = cand
+				cfg.Token = tok.AppToken
+				cfg.TokenExpiresAt = tok.AppTokenExpiresAt
+				if tok.Username != "" {
+					cfg.Username = tok.Username
+				}
+				cfg.StoreURL = store
+				if err := saveConfig(cfg); err != nil {
+					return "", err
+				}
+				return tok.AppToken, nil
+			}
+			lastErr = err
 		}
-		cfg.DeviceSign = deviceSign
-		cfg.Token = tok.AppToken
-		cfg.TokenExpiresAt = tok.AppTokenExpiresAt
-		if tok.Username != "" {
-			cfg.Username = tok.Username
-		}
-		cfg.StoreURL = store
-		if err := saveConfig(cfg); err != nil {
-			return "", err
-		}
-		return tok.AppToken, nil
+		return "", fmt.Errorf("refresh store token: %w (run: publishr login)", lastErr)
 	}
 	if flags.Token != "" {
 		return flags.Token, nil

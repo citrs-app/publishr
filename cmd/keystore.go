@@ -96,14 +96,24 @@ func warnKeyringFallback(err error) {
 	})
 }
 
-// hydrateSecrets fills secret fields from the store when present
-// (keyring wins over file values).
+// hydrateSecrets records keyring values as fallback candidates and
+// fills secret fields from the keyring only when the file has none.
+// File wins when both are present: the file is written only when the
+// keyring was unavailable at save time, so a non-empty file value is
+// the newer secret; a stale keyring entry must not shadow it (the
+// store revokes superseded device signs on every new login).
 func hydrateSecrets(cfg *storedConfig, store secretStore) {
 	if v, err := store.Get(secretAccountDeviceSign); err == nil && v != "" {
-		cfg.DeviceSign = v
+		cfg.keyringDeviceSign = v
+		if cfg.DeviceSign == "" {
+			cfg.DeviceSign = v
+		}
 	}
 	if v, err := store.Get(secretAccountSignKey); err == nil && v != "" {
-		cfg.SignKeyB64 = v
+		cfg.keyringSignKeyB64 = v
+		if cfg.SignKeyB64 == "" {
+			cfg.SignKeyB64 = v
+		}
 	}
 }
 
