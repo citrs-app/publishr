@@ -7,7 +7,8 @@ name: publisher-scan
 #
 # Three independent engines run over the stored package:
 #   1. publisher-cli itself (pure-Go YARA subset + secret/policy scan)
-#   2. classic YARA (apt) with the same rules/malware.yar
+#   2. classic YARA (apt) with rules/malware-lite.yar
+#   3. YARA-X yr (pinned v1.25.0, sha256-verified) with rules/malware-full.yar
 #   3. ClamAV (apt, signature AV database via freshclam; an unavailable
 #      database degrades to "unavailable" in the detail and does not
 #      change the verdict — the other two engines still gate)
@@ -53,6 +54,18 @@ jobs:
         run: |
           timeout 600 sudo freshclam --stdout || echo "freshclam unavailable this run"
 
+      # YARA-X (yr) v1.25.0, pinned + sha256-verified. Best-effort: if
+      # the download/checksum fails the leg is logged as unavailable
+      # and the other three engines still gate the verdict.
+      - name: Install YARA-X (pinned)
+        continue-on-error: true
+        run: |
+          cd /tmp
+          curl -fsSL -o yr.tar.gz https://github.com/VirusTotal/yara-x/releases/download/v1.25.0/yara-x-v1.25.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8  yr.tar.gz" | sha256sum -c -
+          tar xzf yr.tar.gz
+          ./yr --version
+
       - name: Download package from R2 (citrs-software)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -61,6 +74,8 @@ jobs:
           R2_KEY: ${{ github.event.client_payload.r2_key }}
         run: |
           test -n "$R2_KEY" || { echo "missing r2_key in dispatch payload"; exit 1; }
+          # `aws` here is only the S3 client binary; the endpoint is
+          # Cloudflare R2 (citrs-software bucket). No AWS account exists.
           aws s3 cp "s3://citrs-software/${R2_KEY}" pkg.citrs \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
@@ -72,7 +87,7 @@ jobs:
           cli_rc=$?
           mkdir -p extracted
           unzip -o -q pkg.citrs -d extracted
-          yara -r rules/malware.yar extracted > yara-hits.txt 2>/dev/null
+          yara -r rules/malware-lite.yar extracted > yara-hits.txt 2>/dev/null
           # Format-info rules always hit on real binaries; count only
           # substantive detections.
           hits=$(grep -cvE 'ELF_executable|PE_executable|MachO_executable' yara-hits.txt || true)
@@ -82,14 +97,22 @@ jobs:
             clamscan -r --infected --no-summary extracted > clamav-hits.txt 2>/dev/null
             if [ $? -eq 1 ]; then clam_state=infected; else clam_state=clean; fi
           fi
+          yr_state=unavailable
+          : > yara-x-hits.txt
+          if [ -x /tmp/yr ]; then
+            /tmp/yr scan rules/malware-full.yar extracted > yara-x-hits.txt 2>/dev/null
+            if [ -s yara-x-hits.txt ]; then yr_state=hit; else yr_state=clean; fi
+          fi
           {
             echo "publisher-cli scan exit=${cli_rc}"
             echo "classic yara substantive hits=${hits}"
             echo "clamav=${clam_state}"
+            echo "yara-x=${yr_state}"
             head -n 20 yara-hits.txt
             head -n 20 clamav-hits.txt
+            head -n 20 yara-x-hits.txt
           } > scan-detail.txt
-          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ] || [ "$clam_state" = "infected" ]; then
+          if [ "$cli_rc" -ne 0 ] || [ "$hits" -gt 0 ] || [ "$clam_state" = "infected" ] || [ "$yr_state" = "hit" ]; then
             echo "verdict=failed" >> "$GITHUB_OUTPUT"
           else
             echo "verdict=passed" >> "$GITHUB_OUTPUT"
@@ -109,4 +132,4 @@ jobs:
           curl -fsS -X POST "${API_BASE}/api/admin/publisher/scan-result" \
             -H "Authorization: Bearer ${ADMIN_KEY}" \
             -H "Content-Type: application/json" \
-            -d "{\"scanId\":\"${SCAN_ID}\",\"status\":\"${VERDICT}\",\"scanner\":\"gh-actions:publisher-cli+classic-yara+clamav\",\"detail\":${DETAIL}}"
+            -d "{\"scanId\":\"${SCAN_ID}\",\"status\":\"${VERDICT}\",\"scanner\":\"gh-actions:publisher-cli+classic-yara+yara-x+clamav\",\"detail\":${DETAIL}}"

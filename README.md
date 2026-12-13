@@ -73,7 +73,7 @@ Per-file scanning caps at 256 MiB (larger files are scanned to the cap and repor
 
 ### YARA rules
 
-The bundled pure-Go engine covers the subset used by `rules/malware.yar`: `meta`, string literals (`ascii`/`wide`/`nocase`), hex strings with `??`, regex strings, and conditions over string ids, `any/all/N of them`, `filesize`, and `uint16/32` reads. Module conditions (`pe.*`, `elf.*`, …), hex jumps, and `fullword`/`xor`/`base64` modifiers are rejected at compile time with a clear error rather than silently passing. One string definition per line. To adopt full YARA-X, implement the same `ScanBytes` interface against the YARA-X Rust crate behind a build tag — the bundled rules are written within the intersection of both engines.
+The bundled pure-Go engine covers the subset used by `rules/malware-lite.yar`: `meta`, string literals (`ascii`/`wide`/`nocase`), hex strings with `??`, regex strings, and conditions over string ids, `any/all/N of them`, `filesize`, and `uint16/32` reads. Module conditions (`pe.*`, `elf.*`, …), hex jumps, and `fullword`/`xor`/`base64` modifiers are rejected at compile time with a clear error rather than silently passing. One string definition per line. To adopt full YARA-X, implement the same `ScanBytes` interface against the YARA-X Rust crate behind a build tag — the bundled rules are written within the intersection of both engines.
 
 Rules auto-update from the latest GitHub release (`rules-manifest.json` + SHA-256 verification, cached under your user cache dir) unless `--offline` is passed, in which case the rules embedded in the binary are used. Override the source with `CITRS_RULES_URL`.
 
@@ -112,7 +112,7 @@ go vet ./...
 go test ./...      # extractor, YARA (EICAR), secrets, manifest, attestation, uploader, updater
 ```
 
-Releases are cut by tagging `vX.Y.Z` (or a prerelease); GoReleaser (`.github/workflows/release.yml`) builds macOS/Linux/Windows binaries, `checksums.txt`, and the Ed25519-signed `rules-manifest.json` + `malware.yar` / `store_policy.json` assets the updater consumes. The only other workflow is `publisher-scan.yml` (server-side rescan, see Security model). There is deliberately no CI workflow: `go test ./...` runs locally and in the release path, and public-repo Actions minutes stay dedicated to releases and rescans.
+Releases are cut by tagging `vX.Y.Z` (or a prerelease); GoReleaser (`.github/workflows/release.yml`) builds macOS/Linux/Windows binaries, `checksums.txt`, and the Ed25519-signed `rules-manifest.json` + `malware-lite.yar` + `malware-full.yar` / `store_policy.json` assets the updater consumes. The only other workflow is `publisher-scan.yml` (server-side rescan, see Security model). There is deliberately no CI workflow: `go test ./...` runs locally and in the release path, and public-repo Actions minutes stay dedicated to releases and rescans.
 
 ## Cost model
 
@@ -132,7 +132,7 @@ internal/analyzer/    safe extraction, format/manifest/policy checks, YARA engin
 internal/attestation/ deterministic signed scan reports
 internal/uploader/    multipart upload to /api/desktop/publish
 internal/updater/     hash-verified rule/policy updates with bundled fallback
-rules/          malware.yar + store_policy.json (embedded in the binary)
+rules/          malware-lite.yar (embedded) + malware-full.yar (server rescan) + store_policy.json
 scripts/        release manifest generator
 ```
 

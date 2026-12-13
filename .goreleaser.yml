@@ -50,8 +50,10 @@ release:
   draft: false
   prerelease: auto
   extra_files:
-    - glob: "rules/malware.yar"
-      name_template: "malware.yar"
+    - glob: "rules/malware-lite.yar"
+      name_template: "malware-lite.yar"
+    - glob: "rules/malware-full.yar"
+      name_template: "malware-full.yar"
     - glob: "rules/store_policy.json"
       name_template: "store_policy.json"
     - glob: "rules-manifest.json"

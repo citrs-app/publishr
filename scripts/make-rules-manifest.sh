@@ -17,7 +17,8 @@ sha() {
 }
 
 VERSION="$(git describe --tags --abbrev=0 2>/dev/null || echo dev)"
-RULES_SHA="$(sha rules/malware.yar)"
+RULES_SHA="$(sha rules/malware-lite.yar)"
+FULL_SHA="$(sha rules/malware-full.yar)"
 POLICY_SHA="$(sha rules/store_policy.json)"
 MIN_CLI="$(sed -n 's/.*"min_cli_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' rules/store_policy.json | head -n1)"
 
@@ -25,6 +26,7 @@ cat > "$OUT" <<EOF
 {
   "version": "${VERSION}",
   "rules_sha256": "${RULES_SHA}",
+  "rules_full_sha256": "${FULL_SHA}",
   "policy_sha256": "${POLICY_SHA}",
   "min_cli_version": "${MIN_CLI:-0.1.0}"
 }

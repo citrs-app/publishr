@@ -5,7 +5,7 @@
 //
 //	<base>/rules-manifest.json   {"version": "...", "rules_sha256": "...",
 //	                              "policy_sha256": "...", "min_cli_version": "..."}
-//	<base>/malware.yar
+//	<base>/malware-lite.yar + malware-full.yar
 //	<base>/store_policy.json
 //
 // Base URL resolution: CITRS_RULES_URL env > GitHub latest-release
@@ -34,16 +34,17 @@ import (
 )
 
 // DefaultRulesBaseURL is the publisher-cli GitHub latest-release asset
-// prefix. GoReleaser uploads rules-manifest.json, malware.yar, and
+// prefix. GoReleaser uploads rules-manifest.json, malware-lite.yar, malware-full.yar, and
 // store_policy.json with every release.
 const DefaultRulesBaseURL = "https://github.com/citrs-app/publisher-cli/releases/latest/download"
 
 // Manifest is the remote rules manifest.
 type Manifest struct {
-	Version       string `json:"version"`
-	RulesSHA256   string `json:"rules_sha256"`
-	PolicySHA256  string `json:"policy_sha256"`
-	MinCLIVersion string `json:"min_cli_version,omitempty"`
+	Version         string `json:"version"`
+	RulesSHA256     string `json:"rules_sha256"`
+	RulesFullSHA256 string `json:"rules_full_sha256,omitempty"`
+	PolicySHA256    string `json:"policy_sha256"`
+	MinCLIVersion   string `json:"min_cli_version,omitempty"`
 	// SignatureB64 is the Ed25519 signature over ManifestPayload,
 	// made with the citrs release signing key (private half lives in
 	// the publisher-cli repo's Actions secrets, never in this repo).
@@ -59,8 +60,12 @@ var RulesSigningPubKeyB64 = "AffAi6QrRs3B2pHppGF8SNYNXhSN9db+9+x8QBk3usY="
 // ManifestPayload is the canonical signed byte payload for a manifest.
 // scripts/signmanifest must produce identical bytes (it calls this).
 func ManifestPayload(m Manifest) []byte {
-	return []byte(fmt.Sprintf("version=%s\nrules_sha256=%s\npolicy_sha256=%s\nmin_cli_version=%s\n",
-		m.Version, m.RulesSHA256, m.PolicySHA256, m.MinCLIVersion))
+	payload := fmt.Sprintf("version=%s\nrules_sha256=%s\npolicy_sha256=%s\nmin_cli_version=%s\n",
+		m.Version, m.RulesSHA256, m.PolicySHA256, m.MinCLIVersion)
+	if m.RulesFullSHA256 != "" {
+		payload += fmt.Sprintf("rules_full_sha256=%s\n", m.RulesFullSHA256)
+	}
+	return []byte(payload)
 }
 
 // VerifyManifest checks the manifest Ed25519 signature against the
@@ -89,13 +94,14 @@ func VerifyManifest(m Manifest) error {
 
 // Resolved is the effective engine + policy + provenance for a scan.
 type Resolved struct {
-	Engine       *analyzer.Engine
-	Policy       *analyzer.Policy
-	RulesVersion string
-	RulesSHA256  string
-	PolicySHA256 string
-	Source       string // "bundled" | "remote:cache" | "remote:fetch"
-	Warnings     []string
+	Engine          *analyzer.Engine
+	Policy          *analyzer.Policy
+	RulesVersion    string
+	RulesSHA256     string
+	RulesFullSHA256 string
+	PolicySHA256    string
+	Source          string // "bundled" | "remote:cache" | "remote:fetch"
+	Warnings        []string
 }
 
 func baseURL() string {
@@ -119,11 +125,11 @@ func cacheDirFor() (string, error) {
 }
 
 // Resolve loads rules + policy: remote (unless offline) with bundled
-// fallback. bundledFS must contain rules/malware.yar and
+// fallback. bundledFS must contain rules/malware-lite.yar and
 // rules/store_policy.json at its root (the CLI embeds them via
 // //go:embed in package main and passes the FS in).
 func Resolve(offline bool, bundledFS fs.FS, timeout time.Duration) (*Resolved, error) {
-	bundledRules, err := fs.ReadFile(bundledFS, "rules/malware.yar")
+	bundledRules, err := fs.ReadFile(bundledFS, "rules/malware-lite.yar")
 	if err != nil {
 		return nil, fmt.Errorf("read bundled rules: %w", err)
 	}
@@ -148,6 +154,9 @@ func Resolve(offline bool, bundledFS fs.FS, timeout time.Duration) (*Resolved, e
 		PolicySHA256: sha256Hex(bundledPolicy),
 		Source:       "bundled",
 	}
+	if bundledFull, err := fs.ReadFile(bundledFS, "rules/malware-full.yar"); err == nil {
+		res.RulesFullSHA256 = sha256Hex(bundledFull)
+	}
 	if offline {
 		return res, nil
 	}
@@ -160,6 +169,7 @@ func Resolve(offline bool, bundledFS fs.FS, timeout time.Duration) (*Resolved, e
 			res.Policy = cached.Policy
 			res.RulesVersion = cached.RulesVersion
 			res.RulesSHA256 = cached.RulesSHA256
+			res.RulesFullSHA256 = cached.RulesFullSHA256
 			res.PolicySHA256 = cached.PolicySHA256
 			res.Source = "remote:cache"
 			// Still try to refresh below; cache is the fallback.
@@ -175,23 +185,26 @@ func Resolve(offline bool, bundledFS fs.FS, timeout time.Duration) (*Resolved, e
 	res.Policy = remote.Policy
 	res.RulesVersion = remote.RulesVersion
 	res.RulesSHA256 = remote.RulesSHA256
+	res.RulesFullSHA256 = remote.RulesFullSHA256
 	res.PolicySHA256 = remote.PolicySHA256
 	res.Source = "remote:fetch"
 	if cacheErr == nil {
-		_ = saveCache(cacheDir, remote.manifest, remote.rulesBytes, remote.policyBytes)
+		_ = saveCache(cacheDir, remote.manifest, remote.rulesBytes, remote.fullBytes, remote.policyBytes)
 	}
 	return res, nil
 }
 
 type fetched struct {
-	Engine       *analyzer.Engine
-	Policy       *analyzer.Policy
-	RulesVersion string
-	RulesSHA256  string
-	PolicySHA256 string
-	manifest     Manifest
-	rulesBytes   []byte
-	policyBytes  []byte
+	Engine          *analyzer.Engine
+	Policy          *analyzer.Policy
+	RulesVersion    string
+	RulesSHA256     string
+	RulesFullSHA256 string
+	PolicySHA256    string
+	manifest        Manifest
+	rulesBytes      []byte
+	fullBytes       []byte
+	policyBytes     []byte
 }
 
 func fetchRemote(timeout time.Duration) (*fetched, error) {
@@ -214,12 +227,22 @@ func fetchRemote(timeout time.Duration) (*fetched, error) {
 	if m.RulesSHA256 == "" || m.PolicySHA256 == "" {
 		return nil, fmt.Errorf("rules manifest missing hashes")
 	}
-	rulesBytes, err := httpGet(client, base+"/malware.yar")
+	rulesBytes, err := httpGet(client, base+"/malware-lite.yar")
 	if err != nil {
 		return nil, err
 	}
 	if got := sha256Hex(rulesBytes); !strings.EqualFold(got, m.RulesSHA256) {
 		return nil, fmt.Errorf("rules hash mismatch (manifest %s, got %s); refusing update", m.RulesSHA256[:8], got[:8])
+	}
+	var fullBytes []byte
+	if m.RulesFullSHA256 != "" {
+		fullBytes, err = httpGet(client, base+"/malware-full.yar")
+		if err != nil {
+			return nil, err
+		}
+		if got := sha256Hex(fullBytes); !strings.EqualFold(got, m.RulesFullSHA256) {
+			return nil, fmt.Errorf("full rules hash mismatch; refusing update")
+		}
 	}
 	policyBytes, err := httpGet(client, base+"/store_policy.json")
 	if err != nil {
@@ -240,8 +263,8 @@ func fetchRemote(timeout time.Duration) (*fetched, error) {
 	}
 	return &fetched{
 		Engine: engine, Policy: policy,
-		RulesVersion: m.Version, RulesSHA256: m.RulesSHA256, PolicySHA256: m.PolicySHA256,
-		manifest: m, rulesBytes: rulesBytes, policyBytes: policyBytes,
+		RulesVersion: m.Version, RulesSHA256: m.RulesSHA256, RulesFullSHA256: m.RulesFullSHA256, PolicySHA256: m.PolicySHA256,
+		manifest: m, rulesBytes: rulesBytes, fullBytes: fullBytes, policyBytes: policyBytes,
 	}, nil
 }
 
@@ -280,9 +303,18 @@ func loadCache(dir string) (*Resolved, error) {
 	if err := VerifyManifest(m); err != nil {
 		return nil, err
 	}
-	rulesBytes, err := os.ReadFile(filepath.Join(dir, "malware.yar"))
+	rulesBytes, err := os.ReadFile(filepath.Join(dir, "malware-lite.yar"))
 	if err != nil {
 		return nil, err
+	}
+	if m.RulesFullSHA256 != "" {
+		fullBytes, err := os.ReadFile(filepath.Join(dir, "malware-full.yar"))
+		if err != nil {
+			return nil, err
+		}
+		if got := sha256Hex(fullBytes); !strings.EqualFold(got, m.RulesFullSHA256) {
+			return nil, fmt.Errorf("cache full rules hash mismatch")
+		}
 	}
 	policyBytes, err := os.ReadFile(filepath.Join(dir, "store_policy.json"))
 	if err != nil {
@@ -306,11 +338,11 @@ func loadCache(dir string) (*Resolved, error) {
 	}
 	return &Resolved{
 		Engine: engine, Policy: policy,
-		RulesVersion: m.Version, RulesSHA256: m.RulesSHA256, PolicySHA256: m.PolicySHA256,
+		RulesVersion: m.Version, RulesSHA256: m.RulesSHA256, RulesFullSHA256: m.RulesFullSHA256, PolicySHA256: m.PolicySHA256,
 	}, nil
 }
 
-func saveCache(dir string, m Manifest, rulesBytes, policyBytes []byte) error {
+func saveCache(dir string, m Manifest, rulesBytes, fullBytes, policyBytes []byte) error {
 	manBytes, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -318,8 +350,13 @@ func saveCache(dir string, m Manifest, rulesBytes, policyBytes []byte) error {
 	if err := os.WriteFile(filepath.Join(dir, "rules-manifest.json"), manBytes, 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "malware.yar"), rulesBytes, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "malware-lite.yar"), rulesBytes, 0o600); err != nil {
 		return err
+	}
+	if len(fullBytes) > 0 {
+		if err := os.WriteFile(filepath.Join(dir, "malware-full.yar"), fullBytes, 0o600); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(filepath.Join(dir, "store_policy.json"), policyBytes, 0o600)
 }

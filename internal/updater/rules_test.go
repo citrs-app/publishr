@@ -20,12 +20,15 @@ func shaHex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(
 
 func bundledFS() fstest.MapFS {
 	return fstest.MapFS{
-		"rules/malware.yar":       {Data: []byte("rule R { meta: description = \"x\" strings: $a = \"hi\" ascii condition: any of them }")},
+		"rules/malware-lite.yar":  {Data: []byte("rule R { meta: description = \"x\" strings: $a = \"hi\" ascii condition: any of them }")},
+		"rules/malware-full.yar":  {Data: []byte("rule FullR { meta: description = \"full\" strings: $a = \"hi\" ascii condition: any of them }")},
 		"rules/store_policy.json": {Data: []byte(`{"version":1,"unsigned_severity":"warning"}`)},
 	}
 }
 
 const remoteRules = "rule RemoteRule { meta: description = \"remote\" severity = \"error\" strings: $a = \"evil\" ascii condition: any of them }"
+
+const remoteFullRules = "rule RemoteFullRule { meta: description = \"remote full\" severity = \"error\" strings: $a = \"evilfull\" ascii condition: any of them }"
 
 func useTestSigningKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
@@ -48,14 +51,16 @@ func signTestManifest(t *testing.T, priv ed25519.PrivateKey, m Manifest) Manifes
 func TestResolveRemoteWithHashCheck(t *testing.T) {
 	priv := useTestSigningKey(t)
 	policy := []byte(`{"version":2,"unsigned_severity":"error"}`)
-	manifest := signTestManifest(t, priv, Manifest{Version: "v9", RulesSHA256: shaHex([]byte(remoteRules)), PolicySHA256: shaHex(policy)})
+	manifest := signTestManifest(t, priv, Manifest{Version: "v9", RulesSHA256: shaHex([]byte(remoteRules)), RulesFullSHA256: shaHex([]byte(remoteFullRules)), PolicySHA256: shaHex(policy)})
 	manBytes, _ := json.Marshal(manifest)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/rules-manifest.json":
 			w.Write(manBytes)
-		case "/malware.yar":
+		case "/malware-lite.yar":
 			w.Write([]byte(remoteRules))
+		case "/malware-full.yar":
+			w.Write([]byte(remoteFullRules))
 		case "/store_policy.json":
 			w.Write(policy)
 		default:
@@ -75,6 +80,9 @@ func TestResolveRemoteWithHashCheck(t *testing.T) {
 	if res.Source != "remote:fetch" || res.RulesVersion != "v9" {
 		t.Fatalf("source/version = %s/%s", res.Source, res.RulesVersion)
 	}
+	if res.RulesFullSHA256 != shaHex([]byte(remoteFullRules)) {
+		t.Fatalf("full rules hash = %s", res.RulesFullSHA256)
+	}
 	if res.Policy.Version != 2 {
 		t.Fatalf("policy version = %d", res.Policy.Version)
 	}
@@ -91,7 +99,7 @@ func TestResolveHashMismatchFallsBack(t *testing.T) {
 		switch r.URL.Path {
 		case "/rules-manifest.json":
 			w.Write(manBytes)
-		case "/malware.yar":
+		case "/malware-lite.yar":
 			w.Write([]byte(remoteRules))
 		default:
 			w.Write([]byte(`{"version":1}`))

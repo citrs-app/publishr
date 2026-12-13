@@ -10,7 +10,7 @@ import (
 )
 
 // YARA engine: a pure-Go implementation of the YARA subset used by the
-// bundled citrs rules (see rules/malware.yar). It exists so the CLI
+// bundled citrs rules (see rules/malware-lite.yar). It exists so the CLI
 // stays a single static, CGO-free binary on macOS, Windows, and Linux.
 //
 // Supported: rule meta (string/int/bool), string literals with
