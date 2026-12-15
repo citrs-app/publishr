@@ -84,6 +84,17 @@ type citrsManifest struct {
 		Slug string `json:"slug"`
 	} `json:"app"`
 	Platforms map[string]*citrsPayload `json:"platforms"`
+	// Web is the static web bundle emitted by citrs lab's app pipeline
+	// (appPackage.ts) as `web: {entry, fileCount, bytes}` with payload
+	// files under `web/`. A web-only package legitimately declares no
+	// platform payloads; the store serves `web/` instead of installing.
+	Web *citrsWebPayload `json:"web,omitempty"`
+}
+
+type citrsWebPayload struct {
+	Entry     string `json:"entry"`
+	FileCount int64  `json:"fileCount,omitempty"`
+	Bytes     int64  `json:"bytes,omitempty"`
 }
 
 var payloadExtensions = map[string][]string{
@@ -102,7 +113,7 @@ func PayloadExtensionsFor(platform string) ([]string, bool) {
 
 var sha256HexRe = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
-func checkCitrsPackage(baseDir string, info *ArtifactInfo) []Finding {
+func checkCitrsPackage(baseDir string, files []string, info *ArtifactInfo) []Finding {
 	var findings []Finding
 	raw, err := os.ReadFile(filepath.Join(baseDir, "citrs.json"))
 	if err != nil {
@@ -149,9 +160,12 @@ func checkCitrsPackage(baseDir string, info *ArtifactInfo) []Finding {
 			Remediation: "Set app.slug to a lowercase kebab-case slug (e.g. \"my-app\") and repack.",
 		})
 	}
-	if len(m.Platforms) == 0 {
-		add("citrs-manifest-platforms", "manifest declares no platform payloads",
-			"Add at least one platforms.<os> entry pointing at payload/<os>/<file> and repack.")
+	if len(m.Platforms) == 0 && m.Web == nil {
+		add("citrs-manifest-platforms", "manifest declares no platform payloads and no web bundle",
+			"Add at least one platforms.<os> entry pointing at payload/<os>/<file>, or a web entry point (web/index.html), and repack.")
+	}
+	if m.Web != nil {
+		findings = append(findings, checkWebBundle(baseDir, files, m.Web)...)
 	}
 	for platform, p := range m.Platforms {
 		allowed, known := payloadExtensions[platform]
@@ -207,6 +221,115 @@ func checkCitrsPackage(baseDir string, info *ArtifactInfo) []Finding {
 		if !strings.EqualFold(actual, p.SHA256) {
 			add("citrs-payload-hash", fmt.Sprintf("%s payload SHA-256 mismatch (manifest %s…, actual %s…)", platform, p.SHA256[:8], actual[:8]),
 				"The payload bytes changed after citrs.json was written. Regenerate size+sha256 from the final payload and repack.")
+		}
+	}
+	return findings
+}
+
+// --- web bundle validation ---
+// The web lane mirrors citrs lab's app pipeline: payloads live under
+// `web/`, the manifest declares the entry point plus file count and
+// total bytes. Integrity mismatches are errors (the manifest no longer
+// describes the bytes, exactly like a payload size/sha mismatch);
+// dangerous sinks in shipped text are warnings — legitimate bundles
+// rarely need them, and the secret scanner already errors on embedded
+// credentials in these same files.
+
+var webSinkPatterns = []struct {
+	id, re, msg, fix string
+}{
+	{"web-javascript-uri", `(?i)\b(?:href|src|action)\s*=\s*["']\s*javascript:`,
+		"web file uses a javascript: URI in an HTML attribute",
+		"Replace javascript: links with real routes or buttons with click handlers; javascript: URIs are an XSS smell reviewers flag."},
+	{"web-eval-sink", `\beval\s*\(`,
+		"web file calls eval()",
+		"eval() executes arbitrary strings as code. Parse the data instead, or ship precompiled code; if unavoidable, document why in your release notes."},
+	{"web-function-constructor", `\bnew\s+Function\s*\(`,
+		"web file uses the Function constructor (eval-equivalent)",
+		"The Function constructor compiles strings to code like eval(). Ship compiled code instead, or document why it is required."},
+}
+
+func checkWebBundle(baseDir string, files []string, web *citrsWebPayload) []Finding {
+	var findings []Finding
+	add := func(id, msg, fix string) {
+		findings = append(findings, Finding{ID: id, Rule: "web-bundle", Severity: SevError, File: "citrs.json", Message: msg, Remediation: fix})
+	}
+	entry := filepath.ToSlash(strings.TrimSpace(web.Entry))
+	if entry == "" {
+		add("web-entry-empty", "manifest web bundle declares no entry point",
+			"Set web.entry to the bundle entry point (e.g. \"web/index.html\") in citrs.json and repack.")
+		return findings
+	}
+	entryOK := strings.HasPrefix(entry, "web/") && entry != "web/"
+	for seg := range strings.SplitSeq(strings.TrimPrefix(entry, "web/"), "/") {
+		if seg == ".." {
+			entryOK = false
+		}
+	}
+	if !entryOK {
+		add("web-entry-path", fmt.Sprintf("web entry %q must live under web/ (no .. segments)", web.Entry),
+			"Point web.entry at a file below web/ in the archive and repack.")
+		return findings
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, filepath.FromSlash(entry))); err != nil {
+		add("web-entry-missing", fmt.Sprintf("web entry %s is declared but missing from the archive", entry),
+			"Include the entry file in the web bundle (or fix web.entry) and repack.")
+	}
+
+	var webFiles []string
+	var webBytes int64
+	for _, f := range files {
+		slash := filepath.ToSlash(f)
+		if !strings.HasPrefix(slash, "web/") {
+			continue
+		}
+		webFiles = append(webFiles, slash)
+		if st, err := os.Stat(filepath.Join(baseDir, filepath.FromSlash(slash))); err == nil {
+			webBytes += st.Size()
+		}
+	}
+	if web.FileCount > 0 && web.FileCount != int64(len(webFiles)) {
+		add("web-file-count", fmt.Sprintf("web bundle file count mismatch: manifest %d vs archive %d", web.FileCount, len(webFiles)),
+			"Regenerate citrs.json from the actual web/ contents (entry, fileCount, bytes) and repack.")
+	}
+	if web.Bytes > 0 && web.Bytes != webBytes {
+		add("web-bytes-mismatch", fmt.Sprintf("web bundle size mismatch: manifest %d vs archive %d", web.Bytes, webBytes),
+			"Regenerate citrs.json from the actual web/ contents (entry, fileCount, bytes) and repack.")
+	}
+
+	compiled := make([]*regexp.Regexp, len(webSinkPatterns))
+	for i, p := range webSinkPatterns {
+		compiled[i] = regexp.MustCompile(p.re)
+	}
+	for _, rel := range webFiles {
+		switch strings.ToLower(filepath.Ext(rel)) {
+		case ".html", ".htm", ".js", ".mjs", ".cjs":
+		default:
+			continue
+		}
+		abs := filepath.Join(baseDir, filepath.FromSlash(rel))
+		st, err := os.Stat(abs)
+		if err != nil || st.Size() == 0 || st.Size() > 1<<20 || !isTextLikeFile(abs) {
+			continue
+		}
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			continue
+		}
+		for i, p := range webSinkPatterns {
+			loc := compiled[i].FindIndex(data)
+			if loc == nil {
+				continue
+			}
+			evidence := string(data[loc[0]:loc[1]])
+			if len(evidence) > 60 {
+				evidence = evidence[:60]
+			}
+			findings = append(findings, Finding{
+				ID: p.id, Rule: "web-bundle", Severity: SevWarning, File: rel,
+				Line:    bytes.Count(data[:loc[0]], []byte("\n")) + 1,
+				Message: p.msg, Evidence: strings.TrimSpace(evidence), Remediation: p.fix,
+			})
 		}
 	}
 	return findings

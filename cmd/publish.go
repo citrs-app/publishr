@@ -39,8 +39,9 @@ upload with actionable remediation. With --dry-run (or the global
 --dry-run flag), stops after attestation and never uploads.
 
 The artifact must be a .citrs package (payloads for macOS/Windows/
-Linux inside). Pack raw installers first with the citrs packer, or
-publish a .citrs built by citrs lab's app pipeline.`,
+Linux and/or a static web bundle under web/ inside). Pack raw
+installers first with the citrs packer, or publish a .citrs built by
+citrs lab's app pipeline.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		artifact := args[0]
@@ -194,7 +195,7 @@ func enforceCitrs(path string) error {
 		".exe": "windows", ".msi": "windows", ".msix": "windows",
 		".appimage": "linux", ".deb": "linux", ".rpm": "linux", ".sh": "linux",
 	}[ext]
-	packHint := "publishr pack --name \"My App\" --platform <macos|windows|linux>=<payload>"
+	packHint := "publishr pack --name \"My App\" --platform <macos|windows|linux>=<payload> (or --web <dir> for a web bundle)"
 	if platformHint != "" {
 		packHint = fmt.Sprintf("publishr pack --name \"My App\" --platform %s=%s", platformHint, path)
 	}

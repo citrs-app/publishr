@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,6 +204,109 @@ func TestCitrsManifestTamperedPayload(t *testing.T) {
 	}
 	if !sizeErr || !hashErr {
 		t.Fatalf("expected size+hash findings, got %+v", findings)
+	}
+}
+
+func webCitrsZip(t *testing.T, manifest string, files map[string][]byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "web.citrs")
+	entries := map[string][]byte{"citrs.json": []byte(manifest)}
+	for name, content := range files {
+		entries[name] = content
+	}
+	writeZip(t, zipPath, entries)
+	return zipPath
+}
+
+func TestCitrsWebOnlyClean(t *testing.T) {
+	index := []byte("<!doctype html><title>Demo</title>\n")
+	js := []byte("console.log('demo');\n")
+	manifest := `{"format":"citrs","version":1,"kind":"package","app":{"name":"Demo","slug":"demo"},` +
+		`"platforms":{},"web":{"entry":"web/index.html","fileCount":2,"bytes":` +
+		fmt.Sprint(len(index)+len(js)) + `}}`
+	zipPath := webCitrsZip(t, manifest, map[string][]byte{
+		"web/index.html": index,
+		"web/app.js":     js,
+	})
+	_, findings, _, err := Scan(ScanOptions{ArtifactPath: zipPath, Policy: DefaultPolicy(), Yara: cachedEngine(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		if f.Severity == SevError {
+			t.Fatalf("clean web package produced error finding: %+v", f)
+		}
+	}
+}
+
+func TestCitrsWebEntryMissingAndCountMismatch(t *testing.T) {
+	js := []byte("console.log('demo');\n")
+	manifest := `{"format":"citrs","version":1,"kind":"package","app":{"name":"Demo","slug":"demo"},` +
+		`"platforms":{},"web":{"entry":"web/index.html","fileCount":5,"bytes":` +
+		fmt.Sprint(len(js)) + `}}`
+	zipPath := webCitrsZip(t, manifest, map[string][]byte{"web/app.js": js})
+	_, findings, _, err := Scan(ScanOptions{ArtifactPath: zipPath, Policy: DefaultPolicy(), Yara: cachedEngine(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entryMissing, countMismatch bool
+	for _, f := range findings {
+		if f.ID == "web-entry-missing" && f.Severity == SevError {
+			entryMissing = true
+		}
+		if f.ID == "web-file-count" && f.Severity == SevError {
+			countMismatch = true
+		}
+	}
+	if !entryMissing || !countMismatch {
+		t.Fatalf("expected web-entry-missing + web-file-count errors, got %+v", findings)
+	}
+}
+
+func TestCitrsWebEvalSinkWarns(t *testing.T) {
+	index := []byte("<!doctype html><script src=\"/app.js\"></script>\n")
+	js := []byte("const x = eval(location.hash.slice(1));\n")
+	manifest := `{"format":"citrs","version":1,"kind":"package","app":{"name":"Demo","slug":"demo"},` +
+		`"platforms":{},"web":{"entry":"web/index.html","fileCount":2,"bytes":` +
+		fmt.Sprint(len(index)+len(js)) + `}}`
+	zipPath := webCitrsZip(t, manifest, map[string][]byte{
+		"web/index.html": index,
+		"web/app.js":     js,
+	})
+	_, findings, _, err := Scan(ScanOptions{ArtifactPath: zipPath, Policy: DefaultPolicy(), Yara: cachedEngine(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warned := false
+	for _, f := range findings {
+		if f.ID == "web-eval-sink" && f.Severity == SevWarning {
+			warned = true
+		}
+		if f.Severity == SevError {
+			t.Fatalf("eval sink must warn, not error; got %+v", f)
+		}
+	}
+	if !warned {
+		t.Fatalf("expected web-eval-sink warning, got %+v", findings)
+	}
+}
+
+func TestCitrsNoPayloadsAndNoWebRejected(t *testing.T) {
+	manifest := `{"format":"citrs","version":1,"kind":"package","app":{"name":"Demo","slug":"demo"},"platforms":{}}`
+	zipPath := webCitrsZip(t, manifest, map[string][]byte{"web/index.html": []byte("hi\n")})
+	_, findings, _, err := Scan(ScanOptions{ArtifactPath: zipPath, Policy: DefaultPolicy(), Yara: cachedEngine(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := false
+	for _, f := range findings {
+		if f.ID == "citrs-manifest-platforms" && f.Severity == SevError {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("expected citrs-manifest-platforms error, got %+v", findings)
 	}
 }
 

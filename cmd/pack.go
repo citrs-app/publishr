@@ -36,6 +36,10 @@ type packOptions struct {
 	Version  string // optional app version, stored as appVersion
 	Out      string
 	Payloads []packPayloadSpec
+	// WebDir, when set, is packed as the static web bundle under web/
+	// (entry web/index.html). May combine with platform payloads or
+	// stand alone as a web-only package.
+	WebDir string
 }
 
 type packPayloadEntry struct {
@@ -52,6 +56,15 @@ type packManifest struct {
 	App        packApp                      `json:"app"`
 	AppVersion string                       `json:"appVersion,omitempty"`
 	Platforms  map[string]*packPayloadEntry `json:"platforms"`
+	Web        *packWebPayload              `json:"web,omitempty"`
+}
+
+// packWebPayload mirrors citrs lab's app pipeline (appPackage.ts):
+// entry + fileCount + total bytes over the web/ entries.
+type packWebPayload struct {
+	Entry     string `json:"entry"`
+	FileCount int64  `json:"fileCount"`
+	Bytes     int64  `json:"bytes"`
 }
 
 type packApp struct {
@@ -116,8 +129,8 @@ func packCitrus(opts packOptions) (string, error) {
 	if !packSlugRe.MatchString(slug) {
 		return "", fmt.Errorf("invalid slug %q (lowercase letters, numbers, hyphens)", slug)
 	}
-	if len(opts.Payloads) == 0 {
-		return "", fmt.Errorf("at least one payload is required (positional file or --platform <os>=<path>)")
+	if len(opts.Payloads) == 0 && strings.TrimSpace(opts.WebDir) == "" {
+		return "", fmt.Errorf("at least one payload is required (positional file, --platform <os>=<path>, or --web <dir>)")
 	}
 
 	var resolvedList []packResolved
@@ -192,6 +205,7 @@ func packCitrus(opts packOptions) (string, error) {
 	}
 
 	platforms := map[string]*packPayloadEntry{}
+	var totalBytes int64
 	for _, r := range resolvedList {
 		platforms[r.platform] = &packPayloadEntry{
 			File:   r.entry,
@@ -199,7 +213,26 @@ func packCitrus(opts packOptions) (string, error) {
 			Size:   r.size,
 			SHA256: r.sha,
 		}
+		totalBytes += r.size
 	}
+
+	var webFiles []packResolved
+	var web *packWebPayload
+	if strings.TrimSpace(opts.WebDir) != "" {
+		wf, wp, err := resolveWebDir(opts.WebDir)
+		if err != nil {
+			return "", err
+		}
+		webFiles, web = wf, wp
+		totalBytes += wp.Bytes
+	}
+	// The store buffers packages in the Worker (publishMaxBytes,
+	// enforced again at publish with HTTP 413); fail at pack time with
+	// the same number instead of after a scan+attest cycle.
+	if totalBytes > publishMaxBytes {
+		return "", fmt.Errorf("payloads total %d bytes (%.0f MiB); publish cap is %d MiB — trim the bundle or split payloads (`publishr scan` still works for pre-flight)", totalBytes, float64(totalBytes)/(1<<20), publishMaxBytes>>20)
+	}
+
 	manifestBytes, err := json.MarshalIndent(packManifest{
 		Format:     "citrs",
 		Version:    1,
@@ -207,6 +240,7 @@ func packCitrus(opts packOptions) (string, error) {
 		App:        packApp{Name: name, Slug: slug},
 		AppVersion: strings.TrimSpace(opts.Version),
 		Platforms:  platforms,
+		Web:        web,
 	}, "", "  ")
 	if err != nil {
 		return "", err
@@ -217,7 +251,7 @@ func packCitrus(opts packOptions) (string, error) {
 	if out == "" {
 		out = slug + ".citrs"
 	}
-	if err := writeDeterministicCitrus(out, manifestBytes, resolvedList); err != nil {
+	if err := writeDeterministicCitrus(out, manifestBytes, resolvedList, webFiles); err != nil {
 		os.Remove(out)
 		return "", err
 	}
@@ -239,8 +273,87 @@ func hashFileCRC(path string) (string, int64, uint32, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, crc.Sum32(), nil
 }
 
-func writeDeterministicCitrus(out string, manifest []byte, payloads []packResolved) error {
-	// Sort payload entries by platform for byte-determinism.
+// resolveWebDir collects a static web directory as web/ entries in
+// deterministic (sorted) order. Symlinks are rejected rather than
+// followed: a bundle must describe the exact bytes it ships.
+func resolveWebDir(root string) ([]packResolved, *packWebPayload, error) {
+	st, err := os.Stat(root)
+	if err != nil {
+		return nil, nil, fmt.Errorf("stat web directory %s: %w", root, err)
+	}
+	if !st.IsDir() {
+		return nil, nil, fmt.Errorf("web bundle %s is not a directory (pass the folder containing index.html)", root)
+	}
+	var rels []string
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("web bundle entry %s is a symlink; pack real files instead", filepath.ToSlash(p))
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rels = append(rels, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	sort.Strings(rels)
+	hasIndex := false
+	for _, rel := range rels {
+		if rel == "index.html" {
+			hasIndex = true
+			break
+		}
+	}
+	if !hasIndex {
+		return nil, nil, fmt.Errorf("web directory %s must contain index.html at its root (the bundle entry point)", root)
+	}
+	resolved := make([]packResolved, 0, len(rels))
+	var total int64
+	for _, rel := range rels {
+		src := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Stat(src)
+		if err != nil {
+			return nil, nil, fmt.Errorf("stat web file %s: %w", rel, err)
+		}
+		if info.Size() > 0xFFFFFFFF {
+			return nil, nil, fmt.Errorf("web file %s is too large for a STORE zip entry (>4 GiB)", rel)
+		}
+		sha, size, crc, err := hashFileCRC(src)
+		if err != nil {
+			return nil, nil, fmt.Errorf("hash web file %s: %w", rel, err)
+		}
+		resolved = append(resolved, packResolved{
+			platform: "web",
+			entry:    "web/" + rel,
+			src:      src,
+			size:     size,
+			sha:      sha,
+			crc:      crc,
+		})
+		total += size
+	}
+	return resolved, &packWebPayload{
+		Entry:     "web/index.html",
+		FileCount: int64(len(resolved)),
+		Bytes:     total,
+	}, nil
+}
+
+func writeDeterministicCitrus(out string, manifest []byte, payloads []packResolved, webFiles []packResolved) error {
+	// Sort all payload entries together for byte-determinism.
+	all := make([]packResolved, 0, len(payloads)+len(webFiles))
+	all = append(all, payloads...)
+	all = append(all, webFiles...)
+	payloads = all
 	sort.Slice(payloads, func(i, j int) bool { return payloads[i].entry < payloads[j].entry })
 	f, err := os.Create(out)
 	if err != nil {
@@ -322,6 +435,7 @@ var (
 	packVersion  string
 	packOut      string
 	packPlatform []string
+	packWebDir   string
 )
 
 var packCmd = &cobra.Command{
@@ -334,10 +448,17 @@ bytes). Byte-deterministic for identical inputs.
 Platform is inferred from the payload extension (.dmg/.pkg -> macos,
 .exe/.msi -> windows, .AppImage/.deb/.rpm/.sh -> linux), or set
 explicitly with --platform <os>=<path> (repeatable). A macOS .app
-directory is converted to .dmg via hdiutil when available.`,
+directory is converted to .dmg via hdiutil when available.
+
+A static web bundle is packed with --web <dir> (a directory containing
+index.html at its root; files land under web/ with entry/fileCount/bytes
+in citrs.json). It may stand alone (web-only package, no platform
+payloads) or combine with platform payloads. A positional directory
+containing index.html is treated as the web bundle.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var payloads []packPayloadSpec
+		webDir := packWebDir
 		for _, entry := range packPlatform {
 			i := strings.Index(entry, "=")
 			if i < 1 {
@@ -355,7 +476,14 @@ directory is converted to .dmg via hdiutil when available.`,
 					payloads = append(payloads, packPayloadSpec{Platform: "macos", Path: arg})
 					continue
 				}
-				return fmt.Errorf("unsupported directory payload %s (only macOS .app bundles; pass a payload file otherwise)", arg)
+				if _, err := os.Stat(filepath.Join(arg, "index.html")); err == nil {
+					if webDir != "" {
+						return fmt.Errorf("multiple web directories (%s and %s); pass exactly one --web bundle", webDir, arg)
+					}
+					webDir = arg
+					continue
+				}
+				return fmt.Errorf("unsupported directory payload %s (macOS .app bundles, or a web directory containing index.html; pass a payload file otherwise)", arg)
 			}
 			platform, ok := packPlatformForExt(filepath.Ext(arg))
 			if !ok {
@@ -370,6 +498,7 @@ directory is converted to .dmg via hdiutil when available.`,
 			Version:  packVersion,
 			Out:      packOut,
 			Payloads: payloads,
+			WebDir:   webDir,
 		})
 		if err != nil {
 			return err
@@ -396,4 +525,5 @@ func init() {
 	packCmd.Flags().StringVar(&packVersion, "version", "", "app version label (stored as appVersion; manifest format version stays 1)")
 	packCmd.Flags().StringVarP(&packOut, "out", "o", "", "output .citrs path (default: <slug>.citrs)")
 	packCmd.Flags().StringArrayVar(&packPlatform, "platform", nil, "payload for a platform: <macos|windows|linux>=<path> (repeatable)")
+	packCmd.Flags().StringVar(&packWebDir, "web", "", "static web bundle directory (contains index.html at its root; packed under web/)")
 }

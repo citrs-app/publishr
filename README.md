@@ -62,7 +62,7 @@ Checks, in order: archive safety (zip-slip, decompression bombs, special files),
 
 | Input | Handling |
 | --- | --- |
-| `.citrs` package | Full: manifest + per-platform payload hash/size/ext verification, inner payloads scanned |
+| `.citrs` package | Full: manifest + per-platform payload hash/size/ext verification, inner payloads scanned; static web bundles (`web/` + `web.entry/fileCount/bytes`) verified the same way — web-only packages need no platform payload |
 | `.zip`, `.tar.gz`, `.deb` | Extracted safely (path-traversal + bomb caps); contents scanned; `.deb` control scripts checked |
 | `.app` bundle (directory) | Walked directly: `Info.plist`, `.entitlements`, all files scanned. Package it (`.dmg`/`.pkg`/`.citrs`) before publishing |
 | `.exe`, bare ELF/Mach-O/PE | Raw byte scan (YARA/secrets) + signature presence checks |
@@ -82,10 +82,12 @@ Rules auto-update from the latest GitHub release (`rules-manifest.json` + SHA-25
 ```sh
 publishr pack --name "My App" [--slug my-app] [--version 1.2.3]
   [--platform macos=./MyApp.dmg] [--platform windows=./setup.exe]
-  [--platform linux=./my-app.AppImage] [-o my-app.citrs] <payload>...
+  [--platform linux=./my-app.AppImage] [--web ./dist] [-o my-app.citrs] <payload>...
 ```
 
 Builds a deterministic STORE-only `.citrs` zip: `citrs.json` (per-payload size + SHA-256 computed from the actual bytes) plus payloads under `payload/<platform>/`. Platform is inferred from extension (.dmg/.pkg → macos, .exe/.msi → windows, .AppImage/.deb/.rpm/.sh → linux) or set explicitly with `--platform <os>=<path>`. A macOS `.app` directory is converted to `.dmg` via `hdiutil` when available.
+
+A static web bundle packs with `--web <dir>` (a directory with `index.html` at its root): files land under `web/` and `citrs.json` records `web: {entry, fileCount, bytes}` — the same shape citrs lab's app pipeline emits. Web-only packages (no platform payloads) and mixed web+native packages are both valid; pack fails fast when payloads total over the 256 MiB publish cap. Scan verifies the web entry exists, file count/byte totals match the archive, and warns on dangerous sinks (`eval(`, `new Function(`, `javascript:` URIs) in shipped HTML/JS.
 
 `publish` accepts **only** `.citrs` archives and rejects raw/opaque payloads (`.dmg`, `.pkg`, `.msi`, `.rpm`, bare binaries) immediately with the pack command to run. `scan` still accepts raw formats for pre-flight feedback, where opaque containers are reported informationally; under publish they are errors.
 

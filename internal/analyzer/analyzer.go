@@ -335,7 +335,7 @@ func Scan(opts ScanOptions) (*ArtifactInfo, []Finding, int, error) {
 	if hasExtracted && baseDir != "" {
 		findings = append(findings, scanFileSet(baseDir, extracted, policy, opts.Yara, scanCap, windowBytes, overlapBytes, &filesScanned)...)
 		if format == FormatCitrs {
-			findings = append(findings, checkCitrsPackage(baseDir, info)...)
+			findings = append(findings, checkCitrsPackage(baseDir, extracted, info)...)
 		}
 		if format == FormatDeb {
 			findings = append(findings, checkDebScripts(baseDir, extracted)...)
