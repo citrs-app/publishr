@@ -187,9 +187,6 @@ func packCitrus(opts packOptions) (string, error) {
 		if !extOK {
 			return "", fmt.Errorf("payload %s has unsupported extension %q for %s (allowed: %s)", base, ext, platform, strings.Join(allowed, ", "))
 		}
-		if st.Size() > 0xFFFFFFFF {
-			return "", fmt.Errorf("payload %s is too large for a STORE zip entry (>4 GiB)", base)
-		}
 		sha, size, crc, err := hashFileCRC(src)
 		if err != nil {
 			return "", fmt.Errorf("hash payload %s: %w", base, err)
@@ -227,9 +224,9 @@ func packCitrus(opts packOptions) (string, error) {
 		totalBytes += wp.Bytes
 	}
 	// Per-platform cap: each payload and the web bundle total must be
-	// ≤800 MiB (enforced again at publish with HTTP 413); fail at pack
+	// ≤5 GiB (enforced again at publish with HTTP 413); fail at pack
 	// time instead of after a scan+attest cycle. The total ceiling
-	// (4 platforms x 800 MiB) is a backstop only.
+	// (4 platforms x 5 GiB = 20 GiB) is a backstop only.
 	for _, r := range resolvedList {
 		if err := checkPlatformSize(fmt.Sprintf("payload %s (%s)", filepath.Base(r.src), r.platform), r.size); err != nil {
 			return "", err
@@ -241,7 +238,7 @@ func packCitrus(opts packOptions) (string, error) {
 		}
 	}
 	if totalBytes > publishMaxBytes {
-		return "", fmt.Errorf("payloads total %d bytes (%.0f MiB); package limit is %d MiB (4 platforms x 800 MiB) — trim payloads (`publishr scan` still works for pre-flight)", totalBytes, float64(totalBytes)/(1<<20), publishMaxBytes>>20)
+		return "", fmt.Errorf("payloads total %d bytes (%.1f GiB); package limit is %d GiB (4 platforms x 5 GiB) — trim payloads (`publishr scan` still works for pre-flight)", totalBytes, float64(totalBytes)/(1<<30), publishMaxBytes>>30)
 	}
 
 	manifestBytes, err := json.MarshalIndent(packManifest{
@@ -331,12 +328,8 @@ func resolveWebDir(root string) ([]packResolved, *packWebPayload, error) {
 	var total int64
 	for _, rel := range rels {
 		src := filepath.Join(root, filepath.FromSlash(rel))
-		info, err := os.Stat(src)
-		if err != nil {
+		if _, err := os.Stat(src); err != nil {
 			return nil, nil, fmt.Errorf("stat web file %s: %w", rel, err)
-		}
-		if info.Size() > 0xFFFFFFFF {
-			return nil, nil, fmt.Errorf("web file %s is too large for a STORE zip entry (>4 GiB)", rel)
 		}
 		sha, size, crc, err := hashFileCRC(src)
 		if err != nil {

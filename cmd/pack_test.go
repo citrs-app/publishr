@@ -224,11 +224,11 @@ func TestCheckPlatformSizeLimit(t *testing.T) {
 		t.Fatalf("at-limit size must pass: %v", err)
 	}
 	err := checkPlatformSize("payload x (linux)", perPlatformMaxBytes+1)
-	if err == nil || !strings.Contains(err.Error(), "per-platform limit is 800 MiB") {
+	if err == nil || !strings.Contains(err.Error(), "per-platform limit is 5 GiB") {
 		t.Fatalf("expected per-platform rejection, got %v", err)
 	}
-	if publishMaxBytes != 4*perPlatformMaxBytes {
-		t.Fatalf("total ceiling must be 4 platforms x 800 MiB, got %d", publishMaxBytes)
+	if publishMaxBytes != 20<<30 {
+		t.Fatalf("total ceiling must be 4 platforms x 5 GiB = 20 GiB, got %d", publishMaxBytes)
 	}
 }
 

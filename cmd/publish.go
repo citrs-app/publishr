@@ -17,19 +17,21 @@ import (
 
 // Size policy (mirrors the server in citrs app/lib/publisher-attestation.ts
 // and citrs-package.ts): each platform version — one native payload, or
-// the web bundle total — is capped at 800 MiB. A package may carry up to
+// the web bundle total — is capped at 5 GiB. A package may carry up to
 // four platform versions (macos, windows, linux, web), so the total
-// package ceiling is 4x800 MiB. The store must stream-ingest at this
-// size (direct-to-R2 + validate from R2); client caps are policy, the
-// server envelope is Phase 2 work.
-const perPlatformMaxBytes = 800 << 20
+// package ceiling is 20 GiB. Most developers ship one or two platforms;
+// the ceiling is a max, not an expectation. The store must
+// stream-ingest at this size (direct-to-R2 + validate from R2); client
+// caps are policy, the server envelope is Phase 2 work. Entries above
+// 4 GiB use ZIP64 (archive/zip writes and reads it transparently).
+const perPlatformMaxBytes = 5 << 30
 const publishMaxBytes = 4 * perPlatformMaxBytes
 
-// checkPlatformSize enforces the per-platform 800 MiB limit for one
+// checkPlatformSize enforces the per-platform 5 GiB limit for one
 // payload (or the web bundle total).
 func checkPlatformSize(label string, size int64) error {
 	if size > perPlatformMaxBytes {
-		return fmt.Errorf("%s is %d bytes (%.0f MiB); per-platform limit is %d MiB — trim this platform's payload (other platforms are unaffected)", label, size, float64(size)/(1<<20), perPlatformMaxBytes>>20)
+		return fmt.Errorf("%s is %d bytes (%.1f GiB); per-platform limit is %d GiB — trim this platform's payload (other platforms are unaffected)", label, size, float64(size)/(1<<30), perPlatformMaxBytes>>30)
 	}
 	return nil
 }
@@ -63,12 +65,12 @@ citrs lab's app pipeline.`,
 		ctx := cmd.Context()
 		out := cmd.OutOrStdout()
 
-		// Publish caps total package size at 4x800 MiB (per-platform
-		// 800 MiB each; server enforces the same caps with HTTP 413;
+		// Publish caps total package size at 20 GiB (per-platform
+		// 5 GiB each; server enforces the same caps with HTTP 413;
 		// streamed direct-to-R2 ingestion is required server-side
 		// beyond the buffered envelope). `scan` has no cap.
 		if st, err := os.Stat(artifact); err == nil && st.Size() > publishMaxBytes {
-			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publishr scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
+			return fmt.Errorf("artifact is %d bytes (%.1f GiB); publish cap is %d GiB total (5 GiB per platform) — split payloads or wait for streamed uploads. `publishr scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<30), publishMaxBytes>>30, artifact)
 		}
 
 		// Publish accepts only .citrs packages (the store's ingestion
