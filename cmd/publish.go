@@ -144,7 +144,7 @@ citrs lab's app pipeline.`,
 
 		if flags.JSON {
 			data, _ := json.Marshal(map[string]any{
-				"uploaded": true, "project_id": result.Project.ID, "slug": result.Project.Slug,
+				"uploaded": true, "project_id": publishResultProjectID(result), "slug": result.Project.Slug,
 				"url": result.URL, "artifact_sha256": report.Artifact.SHA256,
 				"attestation_sha256": result.AttestationSHA, "verdict": report.Verdict,
 				"scan_id": result.ScanID, "scan_status": result.ScanStatus,
@@ -153,8 +153,8 @@ citrs lab's app pipeline.`,
 			return nil
 		}
 		fmt.Fprintln(out, renderOK("✓ Published %s to the citrs store.", report.Artifact.Name))
-		if result.Project.ID != "" {
-			fmt.Fprintf(out, "  Project:  %s\n", result.Project.ID)
+		if id := publishResultProjectID(result); id != "" {
+			fmt.Fprintf(out, "  Project:  %s\n", id)
 		}
 		if result.URL != "" {
 			fmt.Fprintf(out, "  URL:      %s\n", result.URL)
@@ -172,6 +172,20 @@ citrs lab's app pipeline.`,
 		}
 		return nil
 	},
+}
+
+// publishResultProjectID resolves the project id across both store
+// response shapes: the legacy multipart reply nests it under
+// Project.ID, the presigned commit reply carries it flat (ProjectID).
+// Lab's publish runner requires a non-empty project_id.
+func publishResultProjectID(result *uploader.PublishResult) string {
+	if result == nil {
+		return ""
+	}
+	if result.Project.ID != "" {
+		return result.Project.ID
+	}
+	return result.ProjectID
 }
 
 func init() {

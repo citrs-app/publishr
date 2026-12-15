@@ -12,8 +12,7 @@ import (
 )
 
 // Limits bound decompression work so a hostile archive cannot exhaust
-// disk, memory, or time on the developer's machine. Defaults mirror the
-// citrs installer caps (1 GiB packages) in apps/desktop/src/citrsPackage.ts.
+// disk, memory, or time on the developer's machine.
 type Limits struct {
 	MaxFiles       int
 	MaxTotalBytes  int64
@@ -26,6 +25,21 @@ func DefaultLimits() Limits {
 		MaxFiles:       10000,
 		MaxTotalBytes:  1 << 30, // 1 GiB
 		MaxSingleBytes: 512 << 20,
+		MaxCompression: 100,
+	}
+}
+
+// CitrsLimits bounds extraction of .citrs packages: the 20 GiB
+// per-project pool with no per-platform limits (entries are STORE, so
+// the compression-ratio guard is only a backstop). File count mirrors
+// the citrsApp packer cap. Extraction writes a full temp copy, so a
+// hostile 20 GiB archive still costs bounded disk on the publisher's
+// own machine — the same bound the packer already enforces.
+func CitrsLimits() Limits {
+	return Limits{
+		MaxFiles:       65000,
+		MaxTotalBytes:  20 << 30, // 20 GiB pool
+		MaxSingleBytes: 20 << 30,
 		MaxCompression: 100,
 	}
 }

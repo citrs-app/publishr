@@ -270,7 +270,13 @@ func Scan(opts ScanOptions) (*ArtifactInfo, []Finding, int, error) {
 		if err != nil {
 			return info, findings, 0, err
 		}
-		files, err := ExtractZip(artFile, st.Size(), extractRoot, limits)
+		// ZIP artifacts default to the citrs pool limits (20 GiB); a
+		// caller-supplied Limits override always wins.
+		extractLimits := limits
+		if opts.Limits.MaxTotalBytes == 0 {
+			extractLimits = CitrsLimits()
+		}
+		files, err := ExtractZip(artFile, st.Size(), extractRoot, extractLimits)
 		artFile.Close()
 		if err != nil {
 			return info, findings, 0, fmt.Errorf("extract artifact: %w", err)
