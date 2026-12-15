@@ -219,6 +219,19 @@ func TestPackWebRejectsSymlink(t *testing.T) {
 	}
 }
 
+func TestCheckPlatformSizeLimit(t *testing.T) {
+	if err := checkPlatformSize("payload x (linux)", perPlatformMaxBytes); err != nil {
+		t.Fatalf("at-limit size must pass: %v", err)
+	}
+	err := checkPlatformSize("payload x (linux)", perPlatformMaxBytes+1)
+	if err == nil || !strings.Contains(err.Error(), "per-platform limit is 800 MiB") {
+		t.Fatalf("expected per-platform rejection, got %v", err)
+	}
+	if publishMaxBytes != 4*perPlatformMaxBytes {
+		t.Fatalf("total ceiling must be 4 platforms x 800 MiB, got %d", publishMaxBytes)
+	}
+}
+
 func TestPackRejectsBadExtension(t *testing.T) {
 	dir := t.TempDir()
 	payload := filepath.Join(dir, "notes.txt")

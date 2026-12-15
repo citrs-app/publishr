@@ -15,11 +15,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// publishMaxBytes mirrors the server-side cap (PUBLISHER_MAX_PACKAGE_BYTES,
-// default 800 MiB) in citrs app/lib/publisher-attestation.ts. The store
-// must stream-ingest at this size (direct-to-R2 + validate from R2);
-// the client cap is policy, the server envelope is Phase 2 work.
-const publishMaxBytes = 800 << 20
+// Size policy (mirrors the server in citrs app/lib/publisher-attestation.ts
+// and citrs-package.ts): each platform version — one native payload, or
+// the web bundle total — is capped at 800 MiB. A package may carry up to
+// four platform versions (macos, windows, linux, web), so the total
+// package ceiling is 4x800 MiB. The store must stream-ingest at this
+// size (direct-to-R2 + validate from R2); client caps are policy, the
+// server envelope is Phase 2 work.
+const perPlatformMaxBytes = 800 << 20
+const publishMaxBytes = 4 * perPlatformMaxBytes
+
+// checkPlatformSize enforces the per-platform 800 MiB limit for one
+// payload (or the web bundle total).
+func checkPlatformSize(label string, size int64) error {
+	if size > perPlatformMaxBytes {
+		return fmt.Errorf("%s is %d bytes (%.0f MiB); per-platform limit is %d MiB — trim this platform's payload (other platforms are unaffected)", label, size, float64(size)/(1<<20), perPlatformMaxBytes>>20)
+	}
+	return nil
+}
 
 var publishYes bool
 var publishOut string
@@ -50,9 +63,10 @@ citrs lab's app pipeline.`,
 		ctx := cmd.Context()
 		out := cmd.OutOrStdout()
 
-		// Publish caps packages at 800 MiB (server enforces the same cap
-		// with HTTP 413; streamed direct-to-R2 ingestion is required
-		// server-side beyond the buffered envelope). `scan` has no cap.
+		// Publish caps total package size at 4x800 MiB (per-platform
+		// 800 MiB each; server enforces the same caps with HTTP 413;
+		// streamed direct-to-R2 ingestion is required server-side
+		// beyond the buffered envelope). `scan` has no cap.
 		if st, err := os.Stat(artifact); err == nil && st.Size() > publishMaxBytes {
 			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publishr scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
 		}
