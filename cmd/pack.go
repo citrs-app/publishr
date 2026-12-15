@@ -226,9 +226,9 @@ func packCitrus(opts packOptions) (string, error) {
 		webFiles, web = wf, wp
 		totalBytes += wp.Bytes
 	}
-	// The store buffers packages in the Worker (publishMaxBytes,
-	// enforced again at publish with HTTP 413); fail at pack time with
-	// the same number instead of after a scan+attest cycle.
+	// The store caps packages at publishMaxBytes (800 MiB, enforced
+	// again at publish with HTTP 413); fail at pack time with the same
+	// number instead of after a scan+attest cycle.
 	if totalBytes > publishMaxBytes {
 		return "", fmt.Errorf("payloads total %d bytes (%.0f MiB); publish cap is %d MiB — trim the bundle or split payloads (`publishr scan` still works for pre-flight)", totalBytes, float64(totalBytes)/(1<<20), publishMaxBytes>>20)
 	}

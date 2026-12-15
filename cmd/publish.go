@@ -16,8 +16,10 @@ import (
 )
 
 // publishMaxBytes mirrors the server-side cap (PUBLISHER_MAX_PACKAGE_BYTES,
-// default 256 MiB) in citrs app/lib/publisher-attestation.ts.
-const publishMaxBytes = 256 << 20
+// default 800 MiB) in citrs app/lib/publisher-attestation.ts. The store
+// must stream-ingest at this size (direct-to-R2 + validate from R2);
+// the client cap is policy, the server envelope is Phase 2 work.
+const publishMaxBytes = 800 << 20
 
 var publishYes bool
 var publishOut string
@@ -48,10 +50,9 @@ citrs lab's app pipeline.`,
 		ctx := cmd.Context()
 		out := cmd.OutOrStdout()
 
-		// The store ingestion path buffers packages in the Worker, so
-		// publish caps at 256 MiB (server enforces the same cap with
-		// HTTP 413). `scan` has no such cap. Direct-to-R2 streamed
-		// uploads will lift this when the store ships them.
+		// Publish caps packages at 800 MiB (server enforces the same cap
+		// with HTTP 413; streamed direct-to-R2 ingestion is required
+		// server-side beyond the buffered envelope). `scan` has no cap.
 		if st, err := os.Stat(artifact); err == nil && st.Size() > publishMaxBytes {
 			return fmt.Errorf("artifact is %d bytes (%.0f MiB); publish cap is %d MiB — split payloads or wait for streamed uploads. `publishr scan %s` still works for pre-flight.", st.Size(), float64(st.Size())/(1<<20), publishMaxBytes>>20, artifact)
 		}
