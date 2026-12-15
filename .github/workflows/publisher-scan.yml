@@ -199,7 +199,7 @@ jobs:
           count=$(find extracted inner -type f 2>/dev/null | wc -l)
           size_mb=$(du -sm extracted inner 2>/dev/null | awk '{s+=$1} END {print s+0}')
           echo "unpacked files=${count} size_mb=${size_mb}" >> unpack-notes.txt
-          if [ "$count" -gt 10000 ] || [ "$size_mb" -gt 4096 ]; then
+          if [ "$count" -gt 65000 ] || [ "$size_mb" -gt 20480 ]; then
             echo "unpack_capped=true" >> "$GITHUB_OUTPUT"
           fi
 

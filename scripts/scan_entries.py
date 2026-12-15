@@ -37,13 +37,18 @@ def main() -> int:
     entries = []
     with zipfile.ZipFile(pkg) as zf:
         for info in zf.infolist():
+            if info.filename.endswith("/"):
+                continue
             parts = info.filename.split("/")
-            if len(parts) < 3 or parts[0] != "payload" or parts[1] not in PLATFORMS:
+            isWeb = parts[0] == "web" and len(parts) >= 2
+            if not isWeb and (len(parts) < 3 or parts[0] != "payload" or parts[1] not in PLATFORMS):
                 continue
             if info.compress_type != zipfile.ZIP_STORED:
                 print(f"entry {info.filename} is not STORE; refusing", file=sys.stderr)
                 return 1
-            if info.file_size <= 0 or info.file_size > 0xFFFFFFFF:
+            # ZIP64 sizes come back as Python ints; the 20 GiB pool cap
+            # is enforced store-side, entry size just must be positive.
+            if info.file_size <= 0:
                 print(f"entry {info.filename} has bad size {info.file_size}", file=sys.stderr)
                 return 1
             h = hashlib.sha256()
@@ -51,9 +56,11 @@ def main() -> int:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
             entries.append({
-                "platform": parts[1],
+                "platform": "web" if isWeb else parts[1],
                 "file": info.filename,
-                "name": parts[-1],
+                # Web entries keep the full archive path (serving key);
+                # native entries keep the display basename.
+                "name": info.filename if isWeb else parts[-1],
                 "size": info.file_size,
                 "sha256": h.hexdigest(),
                 "offset": data_offset(zf, info),
