@@ -219,16 +219,9 @@ func TestPackWebRejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestCheckPlatformSizeLimit(t *testing.T) {
-	if err := checkPlatformSize("payload x (linux)", perPlatformMaxBytes); err != nil {
-		t.Fatalf("at-limit size must pass: %v", err)
-	}
-	err := checkPlatformSize("payload x (linux)", perPlatformMaxBytes+1)
-	if err == nil || !strings.Contains(err.Error(), "per-platform limit is 5 GiB") {
-		t.Fatalf("expected per-platform rejection, got %v", err)
-	}
+func TestPublishPoolLimit(t *testing.T) {
 	if publishMaxBytes != 20<<30 {
-		t.Fatalf("total ceiling must be 4 platforms x 5 GiB = 20 GiB, got %d", publishMaxBytes)
+		t.Fatalf("per-project pool must be 20 GiB total with no per-platform limit, got %d", publishMaxBytes)
 	}
 }
 

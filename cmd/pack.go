@@ -223,22 +223,12 @@ func packCitrus(opts packOptions) (string, error) {
 		webFiles, web = wf, wp
 		totalBytes += wp.Bytes
 	}
-	// Per-platform cap: each payload and the web bundle total must be
-	// ≤5 GiB (enforced again at publish with HTTP 413); fail at pack
-	// time instead of after a scan+attest cycle. The total ceiling
-	// (4 platforms x 5 GiB = 20 GiB) is a backstop only.
-	for _, r := range resolvedList {
-		if err := checkPlatformSize(fmt.Sprintf("payload %s (%s)", filepath.Base(r.src), r.platform), r.size); err != nil {
-			return "", err
-		}
-	}
-	if web != nil {
-		if err := checkPlatformSize("web bundle", web.Bytes); err != nil {
-			return "", err
-		}
-	}
+	// Pool cap: the whole package (any mix of platform payloads plus
+	// the web bundle) must fit the 20 GiB per-project pool (enforced
+	// again at publish with HTTP 413); fail at pack time instead of
+	// after a scan+attest cycle. No per-platform limits.
 	if totalBytes > publishMaxBytes {
-		return "", fmt.Errorf("payloads total %d bytes (%.1f GiB); package limit is %d GiB (4 platforms x 5 GiB) — trim payloads (`publishr scan` still works for pre-flight)", totalBytes, float64(totalBytes)/(1<<30), publishMaxBytes>>30)
+		return "", fmt.Errorf("payloads total %d bytes (%.1f GiB); package exceeds the 20 GiB per-project pool — trim payloads (`publishr scan` still works for pre-flight)", totalBytes, float64(totalBytes)/(1<<30))
 	}
 
 	manifestBytes, err := json.MarshalIndent(packManifest{

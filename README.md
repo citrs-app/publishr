@@ -87,7 +87,7 @@ publishr pack --name "My App" [--slug my-app] [--version 1.2.3]
 
 Builds a deterministic STORE-only `.citrs` zip: `citrs.json` (per-payload size + SHA-256 computed from the actual bytes) plus payloads under `payload/<platform>/`. Platform is inferred from extension (.dmg/.pkg → macos, .exe/.msi → windows, .AppImage/.deb/.rpm/.sh → linux) or set explicitly with `--platform <os>=<path>`. A macOS `.app` directory is converted to `.dmg` via `hdiutil` when available.
 
-A static web bundle packs with `--web <dir>` (a directory with `index.html` at its root): files land under `web/` and `citrs.json` records `web: {entry, fileCount, bytes}` — the same shape citrs lab's app pipeline emits. Web-only packages (no platform payloads) and mixed web+native packages are both valid; pack fails fast when any platform payload (or the web bundle) exceeds the 5 GiB per-platform limit (20 GiB package total max across macos/windows/linux/web; most developers ship one or two platforms). Scan verifies the web entry exists, file count/byte totals match the archive, and warns on dangerous sinks (`eval(`, `new Function(`, `javascript:` URIs) in shipped HTML/JS.
+A static web bundle packs with `--web <dir>` (a directory with `index.html` at its root): files land under `web/` and `citrs.json` records `web: {entry, fileCount, bytes}` — the same shape citrs lab's app pipeline emits. Web-only packages (no platform payloads) and mixed web+native packages are both valid; pack fails fast when the package exceeds the 20 GiB per-project pool (no per-platform limits; most developers ship one or two platforms far below it). Scan verifies the web entry exists, file count/byte totals match the archive, and warns on dangerous sinks (`eval(`, `new Function(`, `javascript:` URIs) in shipped HTML/JS.
 
 `publish` accepts **only** `.citrs` archives and rejects raw/opaque payloads (`.dmg`, `.pkg`, `.msi`, `.rpm`, bare binaries) immediately with the pack command to run. `scan` still accepts raw formats for pre-flight feedback, where opaque containers are reported informationally; under publish they are errors.
 
@@ -138,7 +138,7 @@ Releases are cut by tagging `vX.Y.Z` (or a prerelease); GoReleaser (`.github/wor
 
 The system runs entirely on expenses citrs already has — Cloudflare Workers + R2 (+ the existing Neon database and Clerk auth). No per-scan SaaS, no paid CI minutes (public repo), no external signing service:
 
-- Per publish: one Worker invocation (hash + signature verify) bounded by the 5 GiB per-platform cap (20 GiB package total across macos/windows/linux/web) and 10 publishes/developer/day rate limit; R2 stores the package once plus a small attestation JSON.
+- Per publish: one Worker invocation (hash + signature verify) bounded by the 20 GiB per-project pool and 10 publishes/developer/day rate limit; R2 stores the package once plus a small attestation JSON.
 - Per rescan: one GitHub Actions run on free public-repo minutes, two local engines, result posted back to the admin endpoint.
 - Distribution: release binaries are free to host; Lab-staged binaries ship inside the desktop app the developer already has.
 
